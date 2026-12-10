@@ -6,10 +6,10 @@ const Core = require("../orchestrator/core.js");
 const path = require("node:path").join(__dirname, "../orchestrator/browser-runner.js");
 const Runner = existsSync(path) ? require(path) : {};
 
-function fixture(steps, options = {}) {
+function fixture(steps, options = {}, clock) {
   assert.equal(typeof Runner.create, "function", "the packaged browser runner is required");
-  let time = 100000;
-  const now = () => ++time;
+  let time = clock ?? 100000;
+  const now = () => clock == null ? ++time : time;
   const plan = { id: "live", concurrency: 3,
     agents: ["a", "b", "c"].map(id => ({ id, url: `https://chatgpt.com/c/${id}`, budget: 8 })),
     steps, ...options };
@@ -48,7 +48,7 @@ function fixture(steps, options = {}) {
       text: `[STUDIO_RESULT]\n${JSON.stringify({ ticket: job.ticket, status: "SUCCESS", output })}\n[/STUDIO_RESULT]`, proof: job.url });
   };
   return { runner: create(), create, sent, checked, reloaded, reply, store, saved, now,
-    state: () => structuredClone(state), observations,
+    state: () => structuredClone(state), observations, advance: ms => { time += ms; },
     onSend: value => { sendCheck = value; }, fail: value => { failure = value; }, prepare: value => { preparation = value; } };
 }
 
@@ -418,4 +418,46 @@ for (const status of ["UNKNOWN", "SENT"]) test(`runner handoff reconciliation fo
   await h.runner.tick();
   assert.equal(h.state().pipelines[0].agents.a.generation, 2);
   assert.equal(h.state().pipelines[0].plan.agents[0].binding.visitId, "visit-one");
+});
+
+
+test("runner schedules only after explicit arming and two restarted runners retain one complete due run", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Scheduled" }], { schedule: { startAt: 2000, intervalMs: 10000 } }, 1000);
+  await h.runner.start("live", { scheduled: true });
+  assert.equal((await h.runner.tick()).nextWakeAt, 2000);
+  assert.equal(h.sent.length, 0);
+  h.advance(1000);
+  const restarted = h.create();
+  await Promise.all([h.runner.tick(), restarted.tick()]);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().pipelines[0].activation.scheduledAt, 2000);
+  await h.create().tick();
+  assert.equal(h.sent.length, 1);
+  h.advance(1000); h.reply(h.sent[0]);
+  await h.create().tick();
+  assert.equal(h.state().pipelines[0].runs.task.status, "SUCCESS", "concurrent tick persistence retains the one active job");
+  h.advance(35000);
+  assert.equal((await h.create().tick()).nextWakeAt, 42000);
+  assert.equal(h.sent.length, 2, "three missed intervals produce one new run");
+  await h.runner.pause("live");
+  h.advance(20000); await h.create().tick();
+  assert.equal(h.sent.length, 2);
+});
+
+test("runner obeys inherited delay and exposes the earliest future wake", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Timed" }], { preferences: { delayMs: 5000 } }, 1000);
+  await h.runner.start("live");
+  assert.equal((await h.runner.tick()).nextWakeAt, 6000);
+  h.advance(4999); await h.runner.tick(); assert.equal(h.sent.length, 0);
+  h.advance(1); await h.runner.tick(); assert.equal(h.sent.length, 1);
+});
+
+test("runner includes configured group result routes in the existing result contract", async () => {
+  const h = fixture([
+    { id: "source", agent: "a", group: "source", prompt: "Choose", completion: "RESPONSE" },
+    { id: "next", agent: "b", group: "next", prompt: "Next" }
+  ], { groupTriggers: { next: { needs: [{ group: "source", on: "RESULT", resultStep: "source", equals: "approved-route" }] } } });
+  await h.runner.start("live"); await h.runner.tick();
+  assert.equal(h.sent.length, 1);
+  assert.match(h.sent[0].text, /approved-route/);
 });

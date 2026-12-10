@@ -3,6 +3,7 @@
   "use strict";
   const runtimeKey = "orchestrator.browserRuntime";
   const alarmName = "orchestrator.resume";
+  const dueAlarmName = "orchestrator.due";
   const Binding = globalThis.YOLOStudioBinding;
   const scriptFiles = ["platforms.js", "picker.js", "browser-binding.js", "browser-page.js"];
   const canonical = url => { try { const u = new URL(url); return u.origin + u.pathname.replace(/\/$/, ""); } catch { return ""; } };
@@ -80,13 +81,22 @@
     }
   });
 
-  let scheduled, ticking = false, pending = false;
+  let scheduled, dueTimer, ticking = false, pending = false;
+  async function scheduleWake(nextWakeAt) {
+    clearTimeout(dueTimer);
+    dueTimer = null;
+    if (nextWakeAt == null) { await chrome.alarms.clear(dueAlarmName); return; }
+    await chrome.alarms.create(dueAlarmName, { when: nextWakeAt });
+    const delay = Math.max(0, nextWakeAt - Date.now());
+    // The alarm survives worker suspension; this timer only improves short waits while alive.
+    if (delay <= 30000) dueTimer = setTimeout(wake, delay);
+  }
   function wake() {
     pending = true;
     if (ticking || scheduled) return;
     scheduled = setTimeout(async () => {
       scheduled = null; ticking = true; pending = false;
-      try { await runner.tick(); }
+      try { await scheduleWake((await runner.tick()).nextWakeAt); }
       catch (error) { console.error("Studio-Ausführung:", error.message); }
       finally { ticking = false; if (pending) wake(); }
     }, 200);
@@ -120,7 +130,7 @@
     request().then(respond, error => respond({ ok: false, error: error.message }));
     return true;
   });
-  chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === alarmName) wake(); });
+  chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === alarmName || alarm.name === dueAlarmName) wake(); });
   chrome.tabs.onUpdated.addListener((_id, change) => { if (change.status === "complete" || change.url) wake(); });
   async function resume() {
     if (!await chrome.alarms.get(alarmName)) await chrome.alarms.create(alarmName, { periodInMinutes: 0.5 });

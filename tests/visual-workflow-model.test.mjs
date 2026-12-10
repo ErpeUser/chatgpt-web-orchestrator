@@ -218,3 +218,40 @@ test("editing numeric form data and copying the graph round-trips nullable limit
   assert.equal(restored.groupRepeats[restored.steps[1].group], null);
   assert.equal(restored.groupLimits[restored.steps[1].group], null);
 });
+
+
+test("waiting presentation includes the confirmed deadline without changing the engine timestamp", () => {
+  const row = { status: "WAITING", reason: "Wartet auf den konfigurierten Zeitpunkt.", readyAt: 6000 };
+  const shown = displayStatus(row, 1000);
+  assert.match(shown.reason, /Wartet/);
+  assert.ok(shown.reason.includes(new Date(6000).toLocaleString()));
+  assert.equal(row.readyAt, 6000);
+});
+
+test("existing graph copies and editor changes round-trip group timing and schedule configuration", () => {
+  const config = { id: "timed-editor", schedule: { startAt: 2000, intervalMs: 10000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }, { id: "b", url: "https://chatgpt.com/c/b" }],
+    groupParents: { source: "outer", work: "outer" },
+    groupTriggers: { work: { needs: [{ group: "source", on: "RESULT", resultStep: "source", equals: "go" }], delayMs: 3000 } },
+    steps: [{ id: "source", agent: "a", group: "source", prompt: "Source" },
+      { id: "work", agent: "b", group: "work", prompt: "Work", delayMs: 5000, needs: [{ group: "source" }] }] };
+  let state = Core.apply(undefined, { type: "pipeline/add", plan: config, confirmed: true, now: 1000 }).state;
+  const original = state.pipelines[0].plan;
+  let sequence = 0;
+  const copied = copyGroup(original, original, "outer", { createId: () => `copy-${++sequence}` }).plan;
+  const source = copied.steps.find(step => step.id === "copy-1");
+  const work = copied.steps.find(step => step.id === "copy-2");
+  assert.equal(work.needs[0].group, source.group);
+  assert.equal(copied.groupTriggers[work.group].needs[0].resultStep, source.id);
+  assert.equal(copied.groupTriggers[work.group].delayMs, 3000);
+  const edited = moveToGroup(copied, [work.id], work.group);
+  state = Core.apply(state, { type: "pipeline/update", pipelineId: config.id, revision: 1, plan: edited, confirmed: true, now: 1000 }).state;
+  const backup = Core.apply(state, { type: "pipeline/export", pipelineId: config.id }).backup;
+  const restored = Core.apply(undefined, { type: "pipeline/restore", backup: JSON.parse(JSON.stringify(backup)), confirmed: true, now: 1000 }).state.pipelines[0];
+  assert.deepEqual(restored.plan.schedule, config.schedule);
+  assert.equal(restored.schedule?.enabled ?? false, false);
+  assert.equal(restored.plan.steps.find(step => step.id === work.id).delayMs, 5000);
+  const removed = removeSteps(restored.plan, [source.id]);
+  assert.deepEqual(removed.groupTriggers[work.group].needs, []);
+  assert.equal(Core.apply(undefined, { type: "pipeline/validate", plan: removed }).issues.some(issue => issue.severity === "ERROR"), false);
+});

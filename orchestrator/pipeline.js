@@ -49,6 +49,13 @@
     return Number.isSafeInteger(n) && n > 0;
   }
 
+  function milliseconds(value) {
+    need(Number.isSafeInteger(value) && value >= 0, "Ungültige Zeitdauer oder Zeitüberschreitung.");
+    return value;
+  }
+
+  const after = (time, delay = 0) => milliseconds(time + delay);
+
   function id(value) {
     need(typeof value === "string" && identifier.test(value), "Ungültige Kennung.");
     return value;
@@ -91,7 +98,7 @@
       groups: ancestry(plan, step.group).reverse().map(group => Preferences.normalize(
         value(plan.groupPreferences ?? {}, group), { execution: value(plan.groupExecution ?? {}, group) })),
       agent: Preferences.normalize(agent.preferences, { execution: agent.execution }),
-      task: Preferences.normalize(step.preferences, { execution: step.execution }),
+      task: Preferences.normalize(step.preferences, { execution: step.execution, delayMs: step.delayMs }),
       locked: [plan.lockedPreferences, state.lockedPreferences]
     });
   }
@@ -180,6 +187,17 @@
       ...(normalized.url && { url: normalized.url, chatId: chatId(normalized.url, target.projectUrl ?? projectUrl) }) };
   }
 
+  function edges(raw) {
+    return list(raw).map(edge => {
+      const on = edge.on ?? "SUCCESS";
+      need(["SUCCESS", "FAILURE", "DONE", "RESULT"].includes(on) &&
+        (edge.step != null) !== (edge.group != null), "Ungültige Abhängigkeitsbedingung.");
+      need(edge.resultStep == null || (edge.group != null && on === "RESULT"), "Ungültiger Gruppen-Ergebnisschritt.");
+      return { ...(edge.step != null ? { step: id(edge.step) } : { group: id(edge.group) }), on,
+        ...(on === "RESULT" && { equals: info(edge.equals, 120), ...(edge.group != null && { resultStep: id(edge.resultStep) }) }) };
+    });
+  }
+
   function normalize(config, chatId, state = {}) {
     need(config && typeof config === "object" && !Array.isArray(config), "Ein Ablaufplan ist erforderlich.");
     const projectUrl = config.projectUrl ?? null;
@@ -224,6 +242,7 @@
         ...(entry.execution != null && { execution: executionMode(entry.execution, `steps[${index}].execution`) }),
         ...(entry.join != null && { join }),
         ...(entry.priority != null && { priority }),
+        ...(entry.delayMs != null && { delayMs: milliseconds(entry.delayMs) }),
         ...(entry.repeat !== undefined && { repeat: repeatCount(entry.repeat) }),
         ...(entry.repeatWhile != null && { repeatWhile: info(entry.repeatWhile, 120) }),
         ...(entry.title != null && { title: info(entry.title, 160) }),
@@ -232,11 +251,7 @@
         ...(promptSources.length && { promptSources }),
         ...(entry.variables != null && { variables: variables(entry.variables) }),
         permissions: unique(list(entry.permissions).map(id)),
-        needs: list(entry.needs).map(edge => {
-          const on = edge.on ?? "SUCCESS";
-          need(["SUCCESS", "FAILURE", "DONE", "RESULT"].includes(on), "Ungültige Abhängigkeitsbedingung.");
-          return { step: id(edge.step), on, ...(on === "RESULT" && { equals: info(edge.equals, 120) }) };
-        }),
+        needs: edges(entry.needs),
         events: unique(list(entry.events).map(id)), resources: unique(list(entry.resources).map(id)),
         preferences: preferenceLayer(entry.preferences, `steps[${index}].preferences`)
       };
@@ -257,8 +272,23 @@
       need((value(groupRepeats, group) === null || positive(value(groupRepeats, group))) && descendants.get(rule?.step)?.includes(group), "Ungültige Gruppen-Wiederholungsbedingung.");
       return { step: id(rule.step), equals: info(rule.equals, 120) };
     });
+    const groupTriggers = groupValues("groupTriggers", rule => {
+      need(rule && ["ALL", "ANY"].includes(rule.join ?? "ALL"), "Ungültiger Gruppen-Auslöser.");
+      return { needs: edges(rule.needs), join: rule.join ?? "ALL", delayMs: milliseconds(rule.delayMs ?? 0) };
+    });
     const visited = new Map();
     const stepsById = new Map(steps.map(step => [step.id, step]));
+    function sources(edge, path) {
+      if (edge.step) return [edge.step];
+      need(groupExists(edge.group), "Unbekannte Gruppen-Abhängigkeit.", "UNKNOWN_DEPENDENCY", path);
+      need(edge.on !== "RESULT" || descendants.get(edge.resultStep)?.includes(edge.group),
+        "Das Gruppenergebnis braucht einen zugehörigen Ergebnisschritt.", "UNKNOWN_DEPENDENCY", path);
+      return steps.filter(step => descendants.get(step.id).includes(edge.group)).map(step => step.id);
+    }
+    function validateEdges(links, path) {
+      at(path, () => unique(links.map(edge => edge.step ? "step:" + edge.step : "group:" + edge.group)));
+      return links.flatMap(edge => sources(edge, path));
+    }
     function validateStep(step) {
       const path = `steps[${steps.indexOf(step)}]`;
       const status = visited.get(step.id);
@@ -267,13 +297,16 @@
       visited.set(step.id, "visiting");
       need(step.permissions.every(permission => lookup(agents, step.agent).permissions.includes(permission)),
         "Ein Schritt überschreitet die Berechtigungen seiner Chatbindung.", "PERMISSION_EXCEEDED", path + ".permissions");
-      at(path + ".needs", () => unique(step.needs.map(edge => edge.step)));
+      const dependencies = validateEdges(step.needs, path + ".needs");
+      for (const group of descendants.get(step.id)) {
+        dependencies.push(...validateEdges(value(groupTriggers, group)?.needs ?? [], "groupTriggers." + group + ".needs"));
+      }
       const inputs = (step.promptSources ?? []).filter(source => source.type === "RESULT").map(source => source.step);
       for (const source of step.promptSources ?? []) {
         need(source.type !== "TEMPLATE" || (source.pipeline && source.pipeline !== config.id) || Object.hasOwn(templates, source.template),
           "Unbekannte Prompt-Vorlage.", "UNKNOWN_TEMPLATE", path + ".promptSources");
       }
-      for (const input of new Set([...step.needs.map(edge => edge.step), ...inputs])) {
+      for (const input of new Set([...dependencies, ...inputs])) {
         const previous = stepsById.get(input);
         need(previous, "Unbekannte Abhängigkeit oder Prompt-Quelle.", "UNKNOWN_DEPENDENCY", path + (inputs.includes(input) ? ".promptSources" : ".needs"));
         validateStep(previous);
@@ -292,7 +325,14 @@
     });
     const plan = {
       id: id(config.id), name: info(config.name ?? config.id, 100), projectUrl, concurrency, groupLimits, agents, steps,
-      templates, groupParents, groupRepeats, groupPreferences, groupRepeatWhile, groupExecution,
+      templates, groupParents, groupRepeats, groupPreferences, groupRepeatWhile, groupExecution, groupTriggers,
+      ...(config.schedule != null && { schedule: at("schedule", () => {
+        const startAt = milliseconds(config.schedule.startAt);
+        if (config.schedule.intervalMs == null) return { startAt };
+        need(positive(config.schedule.intervalMs), "Ungültiges Zeitintervall.");
+        after(startAt, config.schedule.intervalMs);
+        return { startAt, intervalMs: config.schedule.intervalMs };
+      }) }),
       ...(config.repeat !== undefined && { repeat: repeatCount(config.repeat) }),
       ...(config.repeatWhile != null && { repeatWhile: at("repeatWhile", () => {
         need(stepsById.has(config.repeatWhile.step), "Ungültige Workflow-Wiederholungsbedingung.");
@@ -471,6 +511,7 @@
   function pauseAll(state) {
     for (const pipeline of state.pipelines ?? []) {
       if (pipeline.status !== "STOPPED") pipeline.status = "PAUSED";
+      if (pipeline.schedule) pipeline.schedule.enabled = false;
       refreshClaims(state, pipeline);
       cancelObservations(pipeline);
     }
@@ -493,7 +534,7 @@
   const repeatLimit = (pipeline, group) => group === rootGroup ? stepRepeat(pipeline.plan) : repeatCount(value(pipeline.plan.groupRepeats ?? {}, group));
   const cycleKey = key => key === rootGroup ? key : id(key);
   const scopeGroups = (pipeline, step) => [...ancestry(pipeline.plan, step.group),
-    ...(repeats(stepRepeat(pipeline.plan)) || cycle(pipeline, rootGroup) > 1 ? [rootGroup] : [])];
+    ...(pipeline.plan.schedule || repeats(stepRepeat(pipeline.plan)) || cycle(pipeline, rootGroup) > 1 ? [rootGroup] : [])];
   const groupPaused = (pipeline, step) => ancestry(pipeline.plan, step.group).some(group => value(pipeline.groups, group));
   const pendingFor = (pipeline, step) => !pipeline.pending?.issue && pipeline.pending?.blocked.includes(step.id) &&
     !(current(pipeline, step.id).checkpoint && pipeline.pending.active.includes(step.id));
@@ -510,7 +551,7 @@
     const groups = scopeGroups(pipeline, step);
     return {
       key: JSON.stringify([pipeline.plan.id, step.id, groups.map(group => [group, cycle(pipeline, group)]), iteration(pipeline, step)]),
-      scoped: repeats(stepRepeat(step)) || iteration(pipeline, step) > 1 ||
+      scoped: Boolean(pipeline.plan.schedule) || repeats(stepRepeat(step)) || iteration(pipeline, step) > 1 ||
         groups.some(group => repeats(repeatLimit(pipeline, group)) || cycle(pipeline, group) > 1)
     };
   }
@@ -583,35 +624,151 @@
     return { parts: texts, versions };
   }
 
+  const joined = (links, join) => join === "ANY" && links.length ?
+    (links.includes("MATCH") ? "MATCH" : links.includes("WAITING") ? "WAITING" : "SKIPPED") :
+    (links.includes("SKIPPED") ? "SKIPPED" : links.includes("WAITING") ? "WAITING" : "MATCH");
+  const membersOf = (pipeline, group) => pipeline.plan.steps.filter(step => ancestry(pipeline.plan, step.group).includes(group));
+
+  function groupScope(pipeline, group) {
+    const groups = scopeGroups(pipeline, { group });
+    return JSON.stringify([pipeline.plan.id, group, groups.map(key => [key, cycle(pipeline, key)])]);
+  }
+
+  function groupTiming(pipeline, group) {
+    const saved = value(pipeline.timing?.groups ?? {}, group);
+    return saved?.scope === groupScope(pipeline, group) ? saved : undefined;
+  }
+
   function dependencyStates(pipeline) {
     const statuses = new Map();
-    const groups = new Map(pipeline.plan.steps.map(step => [step.id, ancestry(pipeline.plan, step.group)]));
-    function linkStatus(step, edge) {
-      if (groups.get(edge.step).some(group => repeats(repeatLimit(pipeline, group)) && !groups.get(step.id).includes(group) &&
-          !value(pipeline.closedGroups ?? {}, group))) return "WAITING";
-      const status = dependencyStatus(lookup(pipeline.plan.steps, edge.step));
+    const resolutionTimes = new Map();
+    function groupStatus(group) {
+      const members = membersOf(pipeline, group);
+      if ([group, ...members.flatMap(step => ancestry(pipeline.plan, step.group))].some(key =>
+        (key === group || ancestry(pipeline.plan, key).includes(group)) && repeats(repeatLimit(pipeline, key)) &&
+        !value(pipeline.closedGroups ?? {}, key))) return "WAITING";
+      const states = members.map(dependencyStatus);
+      return states.some(status => !terminal.has(status) && status !== "SKIPPED") ? "WAITING" :
+        states.includes("FAILURE") ? "FAILURE" : states.includes("SUCCESS") ? "SUCCESS" : "SKIPPED";
+    }
+    function linkStatus(owner, edge) {
+      const sources = edge.step ? [lookup(pipeline.plan.steps, edge.step)] : membersOf(pipeline, edge.group);
+      if (sources.some(source => ancestry(pipeline.plan, source.group).some(group =>
+        repeats(repeatLimit(pipeline, group)) && !ancestry(pipeline.plan, owner.group).includes(group) &&
+        !value(pipeline.closedGroups ?? {}, group)))) return "WAITING";
+      const status = edge.step ? dependencyStatus(sources[0]) : groupStatus(edge.group);
       if (status === "SKIPPED") return "SKIPPED";
       if (!terminal.has(status)) return "WAITING";
-      const match = edge.on === "RESULT" ? status === "SUCCESS" && current(pipeline, edge.step).output?.route === edge.equals :
+      const match = edge.on === "RESULT" ? status === "SUCCESS" && current(pipeline, edge.step ?? edge.resultStep).output?.route === edge.equals :
         edge.on === "DONE" || status === edge.on;
       return match ? "MATCH" : "SKIPPED";
+    }
+    function resolutionTime(step) {
+      if (resolutionTimes.has(step.id)) return resolutionTimes.get(step.id);
+      const run = current(pipeline, step.id);
+      if (dependencyStatus(step) !== "SKIPPED") {
+        const time = run.finishedAt ?? 0;
+        resolutionTimes.set(step.id, time);
+        return time;
+      }
+      // A skipped branch has no terminal run; use the time of its confirming dependencies.
+      const times = [];
+      if (stepTiming(pipeline, step)?.triggeredAt == null && triggerStatus(step, step) === "SKIPPED") {
+        times.push(triggerTime(step, step, 0, "SKIPPED"));
+      }
+      for (const source of (step.promptSources ?? []).filter(source => source.type === "RESULT")) {
+        const edge = { step: source.step, on: "SUCCESS" };
+        if (linkStatus(step, edge) === "SKIPPED") times.push(linkTime(edge));
+      }
+      for (const group of ancestry(pipeline.plan, step.group)) if (gateStatus(group) === "SKIPPED") {
+        times.push(triggerTime({ group }, pipeline.plan.groupTriggers[group], 0, "SKIPPED"));
+      }
+      const time = Math.max(stepTiming(pipeline, step)?.startedAt ?? 0, times.length ? Math.min(...times) : 0);
+      resolutionTimes.set(step.id, time);
+      return time;
+    }
+    function linkTime(edge) {
+      const sources = edge.step ? [lookup(pipeline.plan.steps, edge.step)] : membersOf(pipeline, edge.group);
+      return Math.max(0, ...sources.map(resolutionTime));
+    }
+    function triggerStatus(owner, rule) {
+      return joined((rule?.needs ?? []).map(edge => linkStatus(owner, edge)), rule?.join);
+    }
+    function triggerTime(owner, rule, fallback, status = "MATCH") {
+      const times = (rule?.needs ?? []).filter(edge => linkStatus(owner, edge) === status).map(linkTime);
+      const first = (rule?.join === "ANY") === (status === "MATCH");
+      return times.length ? (first ? Math.min(...times) : Math.max(...times)) : fallback;
+    }
+    function gateStatus(group) {
+      if (groupTiming(pipeline, group)?.triggeredAt != null) return "MATCH";
+      return triggerStatus({ group }, value(pipeline.plan.groupTriggers ?? {}, group));
     }
     function dependencyStatus(step) {
       const recorded = current(pipeline, step.id).status;
       if (recorded !== "WAITING") return recorded;
       if (statuses.has(step.id)) return statuses.get(step.id);
-      const links = step.needs.map(edge => linkStatus(step, edge));
-      const joined = step.join === "ANY" && links.length ?
-        (links.includes("MATCH") ? "MATCH" : links.includes("WAITING") ? "WAITING" : "SKIPPED") :
-        (links.includes("SKIPPED") ? "SKIPPED" : links.includes("WAITING") ? "WAITING" : "MATCH");
-      const inputs = (step.promptSources ?? []).filter(source => source.type === "RESULT")
-        .map(source => linkStatus(step, { step: source.step, on: "SUCCESS" }));
-      const status = [joined, ...inputs].includes("SKIPPED") ? "SKIPPED" :
-        [joined, ...inputs].includes("WAITING") ? "WAITING" : "MATCH";
+      const status = entryStatus(step);
       statuses.set(step.id, status);
       return status;
     }
-    return { dependencyStatus, linkStatus };
+    function entryStatus(step) {
+      const trigger = stepTiming(pipeline, step)?.triggeredAt != null ? "MATCH" : triggerStatus(step, step);
+      const inputs = (step.promptSources ?? []).filter(source => source.type === "RESULT")
+        .map(source => linkStatus(step, { step: source.step, on: "SUCCESS" }));
+      const gates = ancestry(pipeline.plan, step.group).map(gateStatus);
+      return joined([trigger, ...inputs, ...gates]);
+    }
+    return { dependencyStatus, entryStatus, linkStatus, triggerStatus, triggerTime, gateStatus, groupStatus };
+  }
+
+  function stepTiming(pipeline, step) {
+    const saved = value(pipeline.timing?.steps ?? {}, step.id);
+    return saved?.scope === scope(pipeline, step).key ? saved : undefined;
+  }
+
+  function refreshTiming(state, pipeline, now) {
+    if (!pipeline.timing) return;
+    const gates = Object.keys(pipeline.plan.groupTriggers ?? {}).sort((a, b) => ancestry(pipeline.plan, a).length - ancestry(pipeline.plan, b).length);
+    const groupTimes = {};
+    for (const group of gates) put(groupTimes, group, groupTiming(pipeline, group) ?? { scope: groupScope(pipeline, group), startedAt: now });
+    pipeline.timing.groups = groupTimes;
+    const gateReadyAt = group => {
+      const timing = groupTiming(pipeline, group);
+      return timing?.triggeredAt == null ? 0 : after(timing.triggeredAt, pipeline.plan.groupTriggers[group].delayMs);
+    };
+    for (const group of gates) {
+      const saved = groupTimes[group];
+      const dependencies = dependencyStates(pipeline);
+      const parents = ancestry(pipeline.plan, group).slice(1);
+      if (saved.triggeredAt == null && parents.every(parent => dependencies.gateStatus(parent) === "MATCH") &&
+          dependencies.triggerStatus({ group }, pipeline.plan.groupTriggers[group]) === "MATCH") {
+        saved.triggeredAt = Math.max(saved.startedAt, ...parents.map(gateReadyAt),
+          dependencies.triggerTime({ group }, pipeline.plan.groupTriggers[group], saved.startedAt));
+      }
+      gateReadyAt(group);
+    }
+    const dependencies = dependencyStates(pipeline);
+    const timings = {};
+    for (const step of pipeline.plan.steps) {
+      const saved = stepTiming(pipeline, step) ?? { scope: scope(pipeline, step).key, startedAt: now };
+      if (saved.triggeredAt == null && dependencies.entryStatus(step) === "MATCH") {
+        const eventScope = scope(pipeline, step);
+        const scopedEvents = value(pipeline.eventScopes ?? {}, step.id);
+        const events = [...(eventScope.scoped ? [] : pipeline.events),
+          ...(scopedEvents?.key === eventScope.key ? scopedEvents.events : [])];
+        if (step.events.every(event => events.includes(event))) {
+          const inputs = (step.promptSources ?? []).filter(source => source.type === "RESULT")
+            .map(source => current(pipeline, source.step).finishedAt ?? saved.startedAt);
+          const eventTimes = step.events.map(event => value(scopedEvents?.times ?? {}, event) ??
+            value(pipeline.eventTimes ?? {}, event) ?? saved.startedAt);
+          saved.triggeredAt = Math.max(saved.startedAt, dependencies.triggerTime(step, step, saved.startedAt),
+            ...ancestry(pipeline.plan, step.group).map(gateReadyAt), ...inputs, ...eventTimes);
+        }
+      }
+      if (saved.triggeredAt != null) after(saved.triggeredAt, settingsFor(pipeline.plan, step, state).delayMs);
+      put(timings, step.id, saved);
+    }
+    pipeline.timing.steps = timings;
   }
 
   function inspect(state, pipeline, now) {
@@ -628,8 +785,11 @@
       const selectedCycle = groups.find(group => repeats(repeatLimit(pipeline, group))) ??
         (repeats(stepRepeat(pipeline.plan)) ? rootGroup : step.group);
       const settings = expected(state, pipeline, step);
+      const timing = stepTiming(pipeline, step);
+      const readyAt = timing?.triggeredAt == null ? undefined : after(timing.triggeredAt, settings.delayMs);
       const row = { ...run, id: step.id, agent: step.agent, action: step.action, group: step.group, cycle: cycle(pipeline, selectedCycle),
         physicalKey: physicalKey(pipeline, lookup(pipeline.plan.agents, step.agent)),
+        ...(readyAt != null && { readyAt }),
         iteration: iteration(pipeline, step), eventScope: eventScope.key, expected: settings, execution: settings.execution,
         repeatStop: run.repeatStop ?? scopeGroups(pipeline, step).map(group => repeatMessages[value(pipeline.closedGroups ?? {}, group)]).find(Boolean),
         missingEvents: step.events.filter(event => !events.includes(event)),
@@ -648,6 +808,9 @@
       else if (!mayAct(pipeline, step)) reason = "Pausiert oder gestoppt.";
       else if (dependency === "WAITING") reason = "Wartet auf vorherige Ergebnisse.";
       else if (row.missingEvents.length) reason = "Wartet auf bestätigtes Ereignis.";
+      else if (!pipeline.timing && (settings.delayMs > 0 || groups.some(group => value(pipeline.plan.groupTriggers, group))))
+        reason = "Wartet auf einen bestätigten Ausführungsstart.";
+      else if (readyAt > now) reason = "Wartet auf den konfigurierten Zeitpunkt.";
       else if (step.action === "SEND" && !suspended(run) && !hasBudget(pipeline, step.agent)) reason = "Agentenbudget ausgeschöpft.";
       else if (run.retryAt > now) reason = "Wartet auf das Ende der Wiederholungsfrist.";
       else if (step.action === "SEND" && inProgress.some(other => other.action === "SEND" && other.agent === step.agent)) reason = "Ein früherer Vorgang im Chat ist offen.";
@@ -664,7 +827,12 @@
       unknown: recordedRuns(pipeline).filter(run => run.status === "UNKNOWN").length
     };
     const priorities = new Map(pipeline.plan.steps.map(step => [step.id, step.priority ?? 0]));
+    const wakes = steps.filter(row => row.status === "WAITING" && mayAct(pipeline, lookup(pipeline.plan.steps, row.id)))
+      .flatMap(row => [row.readyAt, row.retryAt]).filter(time => time > now);
+    if (pipeline.schedule?.enabled && pipeline.schedule.nextAt > now) wakes.push(pipeline.schedule.nextAt);
     return {
+      ...(wakes.length && { nextWakeAt: Math.min(...wakes) }),
+      ...(pipeline.plan.schedule && { schedule: { enabled: false, ...pipeline.schedule } }),
       config: pipeline.plan, revision: pipeline.revision, steps, metrics, workflowCycle: cycle(pipeline, rootGroup),
       budgetRemaining: pipeline.plan.agents.some(agent => agent.budget === null) ? null :
         pipeline.plan.agents.reduce((total, agent) => total + agent.budget - value(pipeline.agents, agent.id).used, 0),
@@ -847,8 +1015,9 @@
     const preferencesChanged = !equal(pipeline.plan.preferences, plan.preferences) || !equal(pipeline.plan.lockedPreferences, plan.lockedPreferences);
     const executionFields = ({ preferences, title, priority, name, execution, ...rest } = {}) => rest;
     const groupSettings = (candidate, step) => [
-      [rootGroup, stepRepeat(candidate), candidate.repeatWhile],
-      ...ancestry(candidate, step.group).map(group => [group, value(candidate.groupRepeats ?? {}, group), value(candidate.groupRepeatWhile ?? {}, group)])
+      [rootGroup, stepRepeat(candidate), candidate.repeatWhile, Boolean(candidate.schedule)],
+      ...ancestry(candidate, step.group).map(group => [group, value(candidate.groupRepeats ?? {}, group),
+        value(candidate.groupRepeatWhile ?? {}, group), value(candidate.groupTriggers ?? {}, group)])
     ];
     const groupPreferences = (candidate, step) => ancestry(candidate, step.group)
       .map(group => value(candidate.groupPreferences ?? {}, group));
@@ -884,6 +1053,7 @@
         "Ein Budget darf bereits verbrauchte Zyklen nicht unterschreiten.");
     }
     if (origin === "AI") {
+      need(equal(plan.schedule, pipeline.plan.schedule), "KI-Pläne dürfen genehmigte Zeitpläne nicht ändern.");
       need(pipeline.plan.steps.every(step => step.completion !== "APPROVAL" ||
         lookup(plan.steps, step.id)?.completion === "APPROVAL"),
       "KI-Pläne dürfen bestehende menschliche Freigaben nicht entfernen oder abschwächen.");
@@ -958,6 +1128,19 @@
     if (pipeline.eventScopes) delete pipeline.eventScopes[step.id];
   }
 
+  function resetCycle(pipeline, group, members, children) {
+    for (const step of members) {
+      archiveRun(pipeline, step);
+      if (pipeline.iterations) delete pipeline.iterations[step.id];
+    }
+    for (const child of children) {
+      if (pipeline.cycles) delete pipeline.cycles[child];
+      if (pipeline.closedGroups) delete pipeline.closedGroups[child];
+    }
+    if (pipeline.closedGroups) delete pipeline.closedGroups[group];
+    put(pipeline.cycles ??= {}, group, after(cycle(pipeline, group), 1));
+  }
+
   function advanceCycles(pipeline) {
     const remaining = id => {
       const limit = lookup(pipeline.plan.agents, id).budget;
@@ -997,27 +1180,73 @@
           if (statuses[index] === "SUCCESS" && step.action === "SEND") minimum.set(step.agent, (minimum.get(step.agent) ?? 0) + 1);
         });
         const status = statuses.includes("FAILURE") || !statuses.includes("SUCCESS") ? "UNSUCCESSFUL" :
-          !belowLimit(cycle(pipeline, group), limit) ? "COMPLETE" :
+          !belowLimit(group === rootGroup ? cycle(pipeline, group) - (pipeline.activation?.cycle ?? 1) + 1 : cycle(pipeline, group), limit) ? "COMPLETE" :
           rule && current(pipeline, rule.step).output?.route !== rule.equals ? "CONDITION" :
           [...minimum].some(([agent, used]) => remaining(agent) < used) ? "BUDGET" : null;
         if (status) {
           put(pipeline.closedGroups ??= {}, group, status);
           continue;
         }
-        for (const step of members) {
-          archiveRun(pipeline, step);
-          if (pipeline.iterations) delete pipeline.iterations[step.id];
-        }
-        for (const [child] of children) {
-          if (pipeline.cycles) delete pipeline.cycles[child];
-          if (pipeline.closedGroups) delete pipeline.closedGroups[child];
-        }
-        put(pipeline.cycles ??= {}, group, cycle(pipeline, group) + 1);
+        resetCycle(pipeline, group, members, children.map(([child]) => child));
       }
     }
   }
 
+  function runComplete(pipeline) {
+    const { dependencyStatus } = dependencyStates(pipeline);
+    return pipeline.plan.steps.every(step => terminal.has(dependencyStatus(step)) || dependencyStatus(step) === "SKIPPED") &&
+      !Object.values(pipeline.agents).some(pendingBootstrap);
+  }
+
+  function activate(state, pipeline, now, source, scheduledAt) {
+    if (runComplete(pipeline)) {
+      resetCycle(pipeline, rootGroup, pipeline.plan.steps, Object.keys(pipeline.plan.groupRepeats));
+      delete pipeline.timing;
+    }
+    if (!pipeline.timing) {
+      pipeline.timing = { activatedAt: now, steps: {} };
+      pipeline.activation = { source, at: now, cycle: cycle(pipeline, rootGroup), ...(scheduledAt != null && { scheduledAt }) };
+    }
+    pipeline.status = "READY";
+    refreshTiming(state, pipeline, now);
+    refreshClaims(state, pipeline);
+  }
+
+  function schedule(state, pipeline, action, now) {
+    const config = pipeline.plan.schedule;
+    if (action.enabled != null) {
+      need(typeof action.enabled === "boolean" && action.origin !== "AI" && (!action.enabled || config), "Ein genehmigter Zeitplan ist erforderlich.");
+      pipeline.schedule = { ...pipeline.schedule, enabled: action.enabled,
+        ...(action.enabled && { nextAt: pipeline.schedule?.nextAt ?? config.startAt }) };
+      if (action.enabled && pipeline.status === "STOPPED") pipeline.status = "PAUSED";
+      return false;
+    }
+    const scheduled = pipeline.schedule;
+    if (!config || !scheduled?.enabled || pipeline.status === "STOPPED" || now < scheduled.nextAt) return false;
+    const due = config.intervalMs == null ? scheduled.nextAt : after(scheduled.nextAt,
+      Math.floor((now - scheduled.nextAt) / config.intervalMs) * config.intervalMs);
+    if (config.intervalMs != null) scheduled.nextAt = after(due, config.intervalMs);
+    if ((pipeline.timing || Object.keys(pipeline.runs).length || Object.values(pipeline.agents).some(pendingBootstrap)) && !runComplete(pipeline)) return false;
+    if (config.intervalMs == null) { scheduled.enabled = false; delete scheduled.nextAt; }
+    scheduled.lastStartedAt = due;
+    activate(state, pipeline, now, "SCHEDULE", due);
+    return true;
+  }
+
   function revise(pipeline, plan, changes, rollback) {
+    if (!equal(pipeline.plan.schedule, plan.schedule)) delete pipeline.schedule;
+    if (pipeline.timing) {
+      const changedGroups = [...new Set([...Object.keys(pipeline.plan.groupTriggers), ...Object.keys(plan.groupTriggers)])]
+        .filter(group => !equal(value(pipeline.plan.groupTriggers, group), value(plan.groupTriggers, group)) ||
+          !equal(ancestry(pipeline.plan, group), ancestry(plan, group)));
+      for (const group of Object.keys(pipeline.timing.groups ?? {})) {
+        if (ancestry(plan, group).some(parent => changedGroups.includes(parent))) delete pipeline.timing.groups[group];
+      }
+      for (const step of plan.steps) {
+        if (changes.steps.includes(step.id) || changes.agents.includes(step.agent) ||
+          ancestry(plan, step.group).some(group => changedGroups.includes(group))) delete pipeline.timing.steps[step.id];
+      }
+    }
     for (const stepId of changes.invalidated) {
       const run = current(pipeline, stepId);
       const { ticket, technical, observedAt, recovery, inputVersions, suspended, ...safe } = run;
@@ -1062,7 +1291,7 @@
     pipeline.pending = { revision: pipeline.revision, plan, origin, active: changes.active, blocked };
   }
 
-  function transition(state, pipeline) {
+  function transition(state, pipeline, now) {
     for (const agent of Object.values(pipeline.agents)) {
       const bootstrap = agent.bootstrap;
       const source = bootstrap && current(pipeline, bootstrap.step);
@@ -1084,6 +1313,7 @@
       }
     }
     advanceCycles(pipeline);
+    refreshTiming(state, pipeline, now);
   }
 
   function currentInputs(state, pipeline, step, run) {
@@ -1237,6 +1467,36 @@
     }
   }
 
+  function restoreTiming(state, saved, restored, now) {
+    const times = (raw, allowed) => Object.fromEntries(Object.entries(raw ?? {}).map(([key, time]) => {
+      need(allowed.includes(key), "Unbekannter gespeicherter Zeitauslöser.");
+      return [id(key), milliseconds(time)];
+    }));
+    if (saved.eventTimes) restored.eventTimes = times(saved.eventTimes, restored.events);
+    for (const [step, entry] of Object.entries(restored.eventScopes ?? {})) {
+      entry.times = times(saved.eventScopes[step].times, entry.events);
+    }
+    if (!saved.timing) return;
+    restored.timing = { activatedAt: milliseconds(saved.timing.activatedAt), steps: {}, groups: {} };
+    const latched = [];
+    for (const field of ["groups", "steps"]) for (const [key, entry] of Object.entries(saved.timing[field] ?? {})) {
+      const step = field === "steps" && lookup(restored.plan.steps, key);
+      const keyScope = step ? scope(restored, step).key : field === "groups" &&
+        value(restored.plan.groupTriggers, key) && groupScope(restored, key);
+      need(keyScope && entry.scope === keyScope && entry.startedAt >= restored.timing.activatedAt,
+        "Die gespeicherte Zeitbedingung gehört zu einem anderen Arbeitszyklus.");
+      const timing = { scope: entry.scope, startedAt: milliseconds(entry.startedAt) };
+      if (entry.triggeredAt != null) {
+        need(entry.triggeredAt >= timing.startedAt, "Ungültiger gespeicherter Auslöserzeitpunkt.");
+        latched.push({ field, key, triggeredAt: milliseconds(entry.triggeredAt) });
+      }
+      put(restored.timing[field], key, timing);
+    }
+    refreshTiming(state, restored, now);
+    for (const entry of latched) need(restored.timing[entry.field][entry.key]?.triggeredAt === entry.triggeredAt,
+      "Der gespeicherte Auslöserzeitpunkt hat keinen passenden Nachweis.");
+  }
+
   function restoreConsumption(saved, restored) {
     if (saved.consumption == null) return;
     const before = Object.fromEntries(Object.entries(saved.consumption.before ?? {}).map(([agent, used]) => {
@@ -1310,7 +1570,7 @@
     }
   }
 
-  function restore(state, backup, chatId) {
+  function restore(state, backup, chatId, now) {
     const saved = backup?.pipeline;
     need(backup?.format === 1 && saved && positive(saved.revision) && Number.isSafeInteger(saved.sequence) && saved.sequence >= 0,
       "Ungültiges Sicherungsformat.");
@@ -1392,6 +1652,16 @@
       return [id(key), frozen];
     }));
     restoreCycles(saved, restored, seenSequences, reservedByAgent, seenObservations);
+    restoreTiming(state, saved, restored, now);
+    if (saved.activation) {
+      need(["MANUAL", "SCHEDULE"].includes(saved.activation.source) && positive(saved.activation.cycle) &&
+        saved.activation.cycle <= cycle(restored, rootGroup), "Ungültiger gespeicherter Durchlaufstart.");
+      restored.activation = { source: saved.activation.source, at: milliseconds(saved.activation.at), cycle: saved.activation.cycle,
+        ...(saved.activation.scheduledAt != null && { scheduledAt: milliseconds(saved.activation.scheduledAt) }) };
+    }
+    if (saved.schedule && plan.schedule) restored.schedule = { enabled: false,
+      ...(saved.schedule.nextAt != null && { nextAt: milliseconds(saved.schedule.nextAt) }),
+      ...(saved.schedule.lastStartedAt != null && { lastStartedAt: milliseconds(saved.schedule.lastStartedAt) }) };
     restoreBootstraps(saved, restored, seenSequences, reservedByAgent, chatId);
     for (const step of plan.steps) {
       const run = current(restored, step.id);
@@ -1419,7 +1689,7 @@
       if (saved.pending.issue) restored.pending.issue = info(saved.pending.issue, 512);
       else if (!changes.active.length) {
         revise(restored, next, changes, false);
-        transition(state, restored);
+        transition(state, restored, now);
       }
     }
     need(consumption(restored).confirmed >= recordedRuns(restored).filter(run => Number.isSafeInteger(run.sentAt)).length,
@@ -1471,7 +1741,7 @@
       state.pipelines.push(initial(plan));
       return { state };
     }
-    if (type === "restore") return restore(state, action.backup, chatId);
+    if (type === "restore") return restore(state, action.backup, chatId, now);
 
     const pipeline = state.pipelines.find(item => item.plan.id === action.pipelineId);
     need(pipeline, "Unbekannter Ablauf.");
@@ -1482,14 +1752,14 @@
     }
     if (type === "observe") {
       const result = startObservation(state, pipeline, action, now);
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state, ...result };
     }
     if (type === "observed") {
       const step = pipeline.plan.steps.find(entry => action.observationTicket && current(pipeline, entry.id).observationTicket === action.observationTicket);
       need(step?.action === "OBSERVE", "Die Antwortbeobachtung ist veraltet.");
       const accepted = observeReply(pipeline, step, current(pipeline, step.id), action.observation, action.output, now);
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state, accepted };
     }
     if (type === "reserve") return { state, ...reserve(state, pipeline, action.step, now, action.owner) };
@@ -1512,8 +1782,14 @@
         return { state, changes, pending: true };
       }
       revise(pipeline, plan, changes, type === "rollback");
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state, changes };
+    }
+    if (type === "schedule") return { state, started: schedule(state, pipeline, action, now) };
+    if (type === "start") {
+      need((action.source ?? "MANUAL") === "MANUAL", "Ein automatischer Start braucht einen fälligen genehmigten Zeitplan.");
+      activate(state, pipeline, now, "MANUAL");
+      return { state };
     }
     if (type === "cancelUpdate") {
       delete pipeline.pending;
@@ -1534,10 +1810,18 @@
         need(pipeline.plan.steps.some(step => ancestry(pipeline.plan, step.group).includes(action.group)), "Unbekannte Gruppe.");
         if (status === "READY") delete pipeline.groups[action.group];
         else put(pipeline.groups, action.group, status);
-      } else pipeline.status = status;
+      } else {
+        pipeline.status = status;
+        if (status === "READY" && !pipeline.timing) {
+          pipeline.timing = { activatedAt: now, steps: {} };
+          pipeline.activation = { source: "MANUAL", at: now, cycle: cycle(pipeline, rootGroup) };
+        }
+        if (status !== "READY" && pipeline.schedule) pipeline.schedule.enabled = false;
+      }
       refreshClaims(state, pipeline);
       cancelObservations(pipeline, step => action.agent ? step.agent === action.agent :
         action.group ? ancestry(pipeline.plan, step.group).includes(action.group) : true);
+      refreshTiming(state, pipeline, now);
       return { state };
     }
     if (type === "event") {
@@ -1546,7 +1830,10 @@
       need(targets.length, "Unbekannte Voraussetzung.");
       if (action.scopes == null) {
         need(targets.every(step => !scope(pipeline, step).scoped), "Bestätige das Ereignis für den aktuellen Arbeitszyklus.");
-        if (!pipeline.events.includes(event)) pipeline.events.push(event);
+        if (!pipeline.events.includes(event)) {
+          pipeline.events.push(event);
+          put(pipeline.eventTimes ??= {}, event, now);
+        }
       } else {
         const scoped = new Map(targets.map(step => [scope(pipeline, step).key, step.id]));
         const keys = unique(list(action.scopes));
@@ -1555,9 +1842,12 @@
           const stepId = scoped.get(key);
           const entry = value(pipeline.eventScopes ?? {}, stepId);
           const events = entry?.key === key ? entry.events : [];
-          put(pipeline.eventScopes ??= {}, stepId, { key, events: [...new Set([...events, event])] });
+          const times = entry?.key === key ? entry.times ?? {} : {};
+          if (!events.includes(event)) put(times, event, now);
+          put(pipeline.eventScopes ??= {}, stepId, { key, events: [...new Set([...events, event])], times });
         }
       }
+      refreshTiming(state, pipeline, now);
       return { state };
     }
     if (type === "handoffReserve") {
@@ -1574,7 +1864,7 @@
     }
     if (type === "handoff") {
       const report = handoff(state, pipeline, action, chatId, now);
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state, ...report };
     }
     if (type === "export") {
@@ -1586,7 +1876,7 @@
       action.ticket && value(pipeline.agents, agent).bootstrap?.ticket === action.ticket);
     if (bootstrapAgent && ["begin", "delivery"].includes(type)) {
       updateBootstrap(state, pipeline, bootstrapAgent, action, now, chatId);
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state };
     }
 
@@ -1632,7 +1922,7 @@
           run.sentAt = now;
         } else settle(run, step, now, "FAILURE", run.delivery, hasBudget(pipeline, step.agent));
       }
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state };
     }
     if (type === "result") {
@@ -1651,7 +1941,7 @@
       if (observationResult && outcome === "FAILURE") delete run.output;
       settle(run, step, now, outcome, info(action.proof, 512),
         !observationResult && action.failureKind !== "DOMAIN" && hasBudget(pipeline, step.agent));
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state };
     }
     if (type === "watch") {
@@ -1671,7 +1961,7 @@
         agent.status = "PAUSED";
       }
       run.recovery = report.recovery;
-      transition(state, pipeline);
+      transition(state, pipeline, now);
       return { state, ...report };
     }
     throw new Error("Unbekannte Ablaufaktion.");

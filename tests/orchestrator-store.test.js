@@ -117,3 +117,24 @@ test("concurrent workflow reservations use the shared store lock for one canonic
   const { state } = await openTab().run({ type: "read" });
   assert.equal(state.pipelines.reduce((sum, pipeline) => sum + pipeline.sequence, 0), 1);
 });
+
+
+test("two stores atomically claim one scheduled occurrence and reopening preserves the due marker", async () => {
+  const { openTab } = fixture(require("../orchestrator/core.js"));
+  const first = openTab(), second = openTab();
+  await first.run({ type: "pipeline/add", confirmed: true, now: 1000, plan: {
+    id: "scheduled", schedule: { startAt: 2000, intervalMs: 10000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/atomic-schedule" }],
+    steps: [{ id: "work", agent: "a", prompt: "Work" }]
+  } });
+  await first.run({ type: "pipeline/schedule", pipelineId: "scheduled", enabled: true, confirmed: true, now: 1000 });
+  const claims = await Promise.all([first, second].map(store => store.run({
+    type: "pipeline/schedule", pipelineId: "scheduled", confirmed: true, now: 2000
+  })));
+  assert.equal(claims.filter(result => result.started).length, 1);
+  const reopened = openTab();
+  assert.equal((await reopened.run({ type: "pipeline/schedule", pipelineId: "scheduled", confirmed: true, now: 2000 })).started, false);
+  assert.equal((await reopened.run({ type: "pipeline/view", pipelineId: "scheduled", now: 2000 })).nextWakeAt, 12000);
+  await first.run({ type: "pipeline/control", pipelineId: "scheduled", status: "STOPPED", confirmed: true, now: 3000 });
+  assert.equal((await second.run({ type: "pipeline/schedule", pipelineId: "scheduled", confirmed: true, now: 30000 })).started, false);
+});

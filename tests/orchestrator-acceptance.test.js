@@ -83,8 +83,9 @@ test("T037 T063 T138 T139 a verified complete response differs from an independe
   assert.throws(() => watch(first.ticket, "ANSWERED", 1200), /Nachweis/);
   watch(first.ticket, "ANSWERED", 1200, 1200, "observed complete output");
   watch(second.ticket, "ANSWERED", 1200, 1200, "observed complete output");
-  assert.deepEqual(view().ready, ["decision"]);
-  assert.equal(view().steps.find(step => step.id === "peer").status, "WORKING");
+  assert.deepEqual(view({ now: 1199 }).ready, [], "a view before the confirmed answer cannot release its successor");
+  assert.deepEqual(view({ now: 1200 }).ready, ["decision"]);
+  assert.equal(view({ now: 1200 }).steps.find(step => step.id === "peer").status, "WORKING");
 });
 
 test("T134 a late watchdog event from before submission cannot change delivery state", () => {

@@ -31,7 +31,12 @@ function packagedSources() {
 
 // VM integration only: the actual launch, Store, Core, Pipeline, Runner and Worker execute.
 // Chrome APIs, the host lock/timer facilities and the page's Chrome scripting boundary are fixtures.
-function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
+function fixture({ omittedFiles = [], url = defaultUrl, clock } = {}) {
+  let time = clock;
+  const Clock = clock == null ? Date : class extends Date {
+    constructor(...args) { super(...(args.length ? args : [time])); }
+    static now() { return time; }
+  };
   const sources = packagedSources();
   for (const file of omittedFiles) sources.delete(file);
   const imports = [], injections = [], sent = [], errors = [], timers = new Map(), alarms = new Map();
@@ -80,7 +85,8 @@ function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
     action: { onClicked: event() },
     storage: { local: storage(local), session: storage(session), onChanged: event() },
     alarms: { onAlarm, get: async name => clone(alarms.get(name)),
-      create: async (name, settings) => { alarms.set(name, { name, ...settings }); } },
+      create: async (name, settings) => { alarms.set(name, { name, ...settings }); },
+      clear: async name => alarms.delete(name) },
     tabs: { onUpdated,
       get: async id => { if (!tabs.has(id)) throw new Error("Tab closed"); return clone(tabs.get(id)); },
       query: async () => [...tabs.values()].filter(tab => tab.url.startsWith("https://chatgpt.com/")).map(clone),
@@ -103,7 +109,7 @@ function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
       injections.push(clone({ target: details.target, files: details.files, args: details.args }));
       let page = pages.get(tab.id);
       if (!page) {
-        page = vm.createContext({ URL, console, Date });
+        page = vm.createContext({ URL, console, Date: Clock });
         pages.set(tab.id, page);
       }
       if (details.files) {
@@ -114,7 +120,7 @@ function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
           prepare: async job => {
             const result = await hooks.prepare?.(clone(job), clone(tab));
             return result ?? { status: "READY", model: job.expected.model || "fixture-model",
-              effort: job.expected.effort || "high", observedAt: Date.now() };
+              effort: job.expected.effort || "high", observedAt: Clock.now() };
           },
           send: async job => {
             await hooks.beforeSend?.(clone(job), clone(tab));
@@ -131,7 +137,7 @@ function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
             const delivered = sent.some(entry => entry.ticket === job.ticket && entry.observedUrl === tab.url);
             return { status: job.kind === "HANDOFF" && delivered ? "ANSWERED" : "THINKING", delivered,
               ...(job.kind === "HANDOFF" && delivered && { text: "BINDUNG_BEREIT" }),
-              observedAt: Date.now(), url: tab.url, proof: tab.url, ...clone(observations.get(job.ticket) ?? {}) };
+              observedAt: Clock.now(), url: tab.url, proof: tab.url, ...clone(observations.get(job.ticket) ?? {}) };
           }
         };
         return [{ documentId: tab.documentId }];
@@ -142,13 +148,13 @@ function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
     } }
   };
   const context = vm.createContext({ URL, console: { ...console, error: (...args) => errors.push(args.join(" ")) },
-    Date, chrome, structuredClone,
+    Date: Clock, chrome, structuredClone,
     navigator: { locks: { request(name, operation) {
       const pending = (locks.get(name) || Promise.resolve()).then(operation, operation);
       locks.set(name, pending.catch(() => {}));
       return pending;
     } } },
-    setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
+    setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, delay, at: Clock.now() + delay }); return id; },
     clearTimeout: id => timers.delete(id)
   });
   context.importScripts = (...files) => {
@@ -168,6 +174,19 @@ function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
   }
   const run = (type, fields = {}) => context.YOLOOrchestratorStore.run({ type: `pipeline/${type}`, pipelineId: "worker", confirmed: true, ...clone(fields) });
   return { imports, injections, sent, errors, hooks, alarms, tabs, message, senderFor, drain, run,
+    advance: async ms => {
+      time += ms;
+      for (const [id, timer] of [...timers]) if (timer.delay !== 200 && timer.at <= time) {
+        timers.delete(id); await timer.callback();
+      }
+      await drain();
+    },
+    restart: async ms => {
+      time += ms; timers.clear(); alarms.clear();
+      for (const event of [onMessage, onAlarm, onUpdated, chrome.runtime.onStartup, chrome.runtime.onInstalled]) event.listeners.length = 0;
+      vm.runInContext(source("browser-worker.js"), context, { filename: "browser-worker.js" });
+      await drain();
+    },
     state: async () => clone((await context.YOLOOrchestratorStore.run({ type: "read" })).state),
     runtime: async () => (await message({ type: "studio/status" })).runtime,
     pulse: async () => { onAlarm.emit({ name: alarmName }); await drain(); },
@@ -290,4 +309,35 @@ test("VM bootstrap authorization stays in its project and binds a distinct repla
   assert.equal(h.sent[2].url, h.sent[1].observedUrl);
   assert.match(h.sent[2].text, /page_checkpoint/);
   assert.equal(pipeline.agents.author.used, 3);
+});
+
+
+test("VM worker schedules the earliest delay using its timer and alarm wake hints", async () => {
+  const h = fixture({ clock: 1000 });
+  await h.add({ preferences: { delayMs: 5000 } });
+  await h.message({ type: "studio/start", pipelineId: "worker" });
+  await h.drain();
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.alarms.get("orchestrator.due")?.when, 6000);
+  await h.advance(4999); assert.equal(h.sent.length, 0);
+  await h.advance(1); assert.equal(h.sent.length, 1);
+  assert.equal(h.alarms.has("orchestrator.due"), false);
+});
+
+test("VM worker resumes one overdue scheduled run after lost alarms and stop suppresses stale wake", async () => {
+  const h = fixture({ clock: 1000 });
+  await h.add({ schedule: { startAt: 2000, intervalMs: 10000 } });
+  assert.equal((await h.message({ type: "studio/start", pipelineId: "worker", options: { scheduled: true } })).ok, true);
+  await h.drain();
+  assert.equal(h.sent.length, 0);
+  await h.restart(64000);
+  assert.equal(h.sent.length, 1);
+  assert.equal((await h.state()).pipelines[0].activation.scheduledAt, 62000);
+  assert.equal(h.alarms.get("orchestrator.due")?.when, 72000);
+  assert.equal(h.alarms.get(alarmName)?.periodInMinutes, 0.5);
+  await h.message({ type: "studio/pause", pipelineId: "worker" });
+  await h.drain();
+  assert.equal(h.alarms.has("orchestrator.due"), false);
+  await h.advance(60000); await h.pulse();
+  assert.equal(h.sent.length, 1);
 });

@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { runInNewContext } = require("node:vm");
 const Core = require("../orchestrator/core.js");
 
 function storageRoundTrip(value) {
@@ -27,25 +28,25 @@ function plan() {
   };
 }
 
-function runner(config = plan()) {
-  let state;
+function runner(config = plan(), { activate = true } = {}) {
+  let state, time = 1000;
   function run(type, fields = {}) {
-    const result = Core.apply(state, { type: `pipeline/${type}`, pipelineId: config.id, now: 1000, ...fields });
+    const result = Core.apply(state, { type: `pipeline/${type}`, pipelineId: config.id, now: time, ...fields });
     state = storageRoundTrip(result.state);
     return result;
   }
   run("add", { plan: config, confirmed: true });
-  run("control", { status: "READY", confirmed: true });
+  if (activate) run("control", { status: "READY", confirmed: true });
   function reserve(step, extra = {}) {
     return run("reserve", { step, revision: 1, confirmed: true, ...extra }).ticket;
   }
   function send(ticket, extra = {}) {
-    const observation = { bindingKey: ticket, observedAt: 1000, status: "READY", model: "model-fixture", effort: "standard" };
+    const observation = { bindingKey: ticket, observedAt: time, status: "READY", model: "model-fixture", effort: "standard" };
     run("begin", { ticket, observation, confirmed: true });
     run("delivery", { ticket, outcome: "SENT", proof: "Visible outgoing turn", confirmed: true });
     if (extra.result) run("result", { ticket, outcome: extra.result, proof: "Verified result", confirmed: true });
   }
-  return { run, reserve, send, snapshot: () => state };
+  return { run, reserve, send, snapshot: () => state, advance: ms => { time += ms; } };
 }
 
 test("one graph supports sequential, parallel and event-driven work without a project or Space", () => {
@@ -594,4 +595,419 @@ for (const observeWhen of ["CURRENT_COMPLETED", "NEXT_COMPLETED"]) test(`OBSERVE
   assert.equal(h.run("view").metrics.observed, 1);
   const next = h.run("reserve", { step: "follow", revision: 1, confirmed: true });
   assert.match(next.draft.text, /Candidate answer/);
+});
+
+
+test("step delay starts at the confirmed answer and view polling cannot move it", () => {
+  const h = runner({ id: "timed", agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [
+    { id: "first", agent: "a", prompt: "First" },
+    { id: "after", agent: "a", prompt: "After", needs: [{ step: "first" }], delayMs: 5000 }
+  ] });
+  h.send(h.reserve("first"), { result: "SUCCESS" });
+  const saved = h.snapshot();
+  const viewAt = now => Core.apply(saved, { type: "pipeline/view", pipelineId: "timed", now });
+  assert.equal(viewAt(5999).ready.includes("after"), false);
+  assert.equal(viewAt(5999).steps.find(step => step.id === "after").readyAt, 6000);
+  assert.equal(viewAt(5999).nextWakeAt, 6000);
+  assert.equal(viewAt(6000).ready.includes("after"), true);
+  assert.deepEqual(h.snapshot(), saved);
+});
+
+test("manual activation owns initial delay and explicit zero overrides inherited delay", () => {
+  const config = { id: "activation", preferences: { delayMs: 5000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }, { id: "b", url: "https://chatgpt.com/c/b" }],
+    steps: [{ id: "wait", agent: "a", prompt: "Wait" }, { id: "now", agent: "b", prompt: "Now", delayMs: 0 }] };
+  let state = Core.apply(undefined, { type: "pipeline/add", plan: config, confirmed: true, now: 1000 }).state;
+  assert.equal(Core.apply(state, { type: "pipeline/view", pipelineId: config.id, now: 8000 }).steps[0].readyAt, undefined);
+  state = Core.apply(state, { type: "pipeline/control", pipelineId: config.id, status: "READY", confirmed: true, now: 9000 }).state;
+  const view = now => Core.apply(state, { type: "pipeline/view", pipelineId: config.id, now });
+  assert.deepEqual(view(13999).ready, ["now"]);
+  assert.equal(view(13999).steps[0].readyAt, 14000);
+  assert.deepEqual(view(14000).ready, ["wait", "now"]);
+});
+
+
+test("ALL takes the latest prerequisite while ANY keeps its first trigger through restore", () => {
+  const h = runner({ id: "joined-time", agents: ["a", "b", "c"].map(id => ({ id, url: `https://chatgpt.com/c/${id}` })),
+    steps: [
+      { id: "one", agent: "a", prompt: "One" }, { id: "two", agent: "b", prompt: "Two" },
+      { id: "any", agent: "c", prompt: "Any", join: "ANY", needs: [{ step: "one" }, { step: "two" }], delayMs: 5000 },
+      { id: "all", agent: "c", prompt: "All", needs: [{ step: "one" }, { step: "two" }], delayMs: 5000 }
+    ] });
+  h.send(h.reserve("one"), { result: "SUCCESS" });
+  h.advance(2000);
+  h.send(h.reserve("two"), { result: "SUCCESS" });
+  const view = h.run("view");
+  assert.equal(view.steps.find(row => row.id === "any").readyAt, 6000);
+  assert.equal(view.steps.find(row => row.id === "all").readyAt, 8000);
+  const backup = JSON.parse(JSON.stringify(h.run("export").backup));
+  let restored = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 4000 }).state;
+  restored = Core.apply(restored, { type: "pipeline/control", pipelineId: "joined-time", status: "READY", confirmed: true, now: 4000 }).state;
+  restored = Core.apply(restored, { type: "pipeline/control", pipelineId: "joined-time", agent: "c", status: "READY", confirmed: true, now: 4000 }).state;
+  const resumed = Core.apply(restored, { type: "pipeline/view", pipelineId: "joined-time", now: 6000 });
+  assert.deepEqual(resumed.ready, ["any"]);
+  assert.equal(resumed.steps.find(row => row.id === "all").readyAt, 8000);
+});
+
+test("confirmed events timestamp the delay once and repetition starts a fresh delay", () => {
+  const h = runner({ id: "event-time", agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [
+    { id: "task", agent: "a", prompt: "Task", events: ["go"], delayMs: 5000, repeat: 2 }
+  ] });
+  h.advance(2000);
+  h.run("event", { event: "go", scopes: [h.run("view").steps[0].eventScope], confirmed: true });
+  assert.equal(h.run("view").steps[0].readyAt, 8000);
+  h.advance(2000);
+  h.run("event", { event: "go", scopes: [h.run("view").steps[0].eventScope], confirmed: true });
+  assert.equal(h.run("view").steps[0].readyAt, 8000);
+  h.advance(3000);
+  h.send(h.reserve("task"), { result: "SUCCESS" });
+  assert.deepEqual(h.run("view").ready, []);
+  assert.deepEqual(h.run("view").steps[0].missingEvents, ["go"]);
+  h.advance(1000);
+  h.run("event", { event: "go", scopes: [h.run("view").steps[0].eventScope], confirmed: true });
+  assert.equal(h.run("view").steps[0].readyAt, 14000);
+  h.advance(4999); assert.deepEqual(h.run("view").ready, []);
+  h.advance(1); assert.deepEqual(h.run("view").ready, ["task"]);
+});
+
+test("delay configuration rejects unsafe duration sums and changed triggers discard old timing", () => {
+  const config = { id: "bounds", agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [
+    { id: "task", agent: "a", prompt: "Task", delayMs: 5000 }
+  ] };
+  for (const delayMs of [-1, Infinity, NaN, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => runner({ ...config, steps: [{ ...config.steps[0], delayMs }] }), /Zeit|Dauer/i);
+  }
+  assert.throws(() => runner({ ...config, steps: [{ ...config.steps[0], delayMs: Number.MAX_SAFE_INTEGER }] }), /Zeit|Dauer/i);
+  const h = runner(config);
+  h.advance(2000);
+  h.run("update", { plan: { ...config, steps: [{ ...config.steps[0], events: ["later"] }] }, revision: 1, confirmed: true });
+  h.advance(2000);
+  h.run("event", { event: "later", confirmed: true });
+  assert.equal(h.run("view").steps[0].readyAt, 10000);
+});
+
+
+test("group trigger delay is paid once and group exit waits for the final applicable cycle", () => {
+  const h = runner({ id: "group-time", agents: ["a", "b", "c"].map(id => ({ id, url: `https://chatgpt.com/c/${id}` })),
+    groupRepeats: { source: 2, work: 2 },
+    groupTriggers: { work: { needs: [{ group: "source", on: "RESULT", resultStep: "source", equals: "go" }], delayMs: 5000 } },
+    steps: [
+      { id: "source", agent: "a", group: "source", prompt: "Source" },
+      { id: "first", agent: "b", group: "work", prompt: "First" },
+      { id: "second", agent: "c", group: "work", prompt: "Second", needs: [{ step: "first" }] },
+      { id: "after", agent: "a", group: "after", prompt: "After", needs: [{ group: "work" }] }
+    ] });
+  const complete = (step, output) => { const ticket = h.reserve(step); h.send(ticket); h.run("result", { ticket, outcome: "SUCCESS", output, proof: "Completed", confirmed: true }); };
+  complete("source", { route: "go" });
+  assert.deepEqual(h.run("view").ready, ["source"]);
+  h.advance(1000); complete("source", { route: "go" });
+  assert.equal(h.run("view").steps.find(row => row.id === "first").readyAt, 7000);
+  h.advance(4999); assert.deepEqual(h.run("view").ready, []);
+  h.advance(1); complete("first");
+  assert.deepEqual(h.run("view").ready, ["second"], "the group delay is not restarted for its second member");
+  h.advance(1000); complete("second");
+  assert.deepEqual(h.run("view").ready, [], "the second group cycle has its own delay and exit remains closed");
+  assert.equal(h.run("view").steps.find(row => row.id === "first").readyAt, 13000);
+  h.advance(5000); complete("first"); complete("second");
+  assert.deepEqual(h.run("view").ready, ["after"]);
+});
+
+test("nested group gates share ALL and ANY timing and preserve their latch through restore", () => {
+  const h = runner({ id: "nested-time", agents: ["a", "b", "c"].map(id => ({ id, url: `https://chatgpt.com/c/${id}` })),
+    groupParents: { inner: "outer" }, groupTriggers: {
+      outer: { needs: [{ step: "one" }, { step: "two" }], join: "ANY", delayMs: 2000 },
+      inner: { needs: [{ step: "one" }, { step: "two" }], join: "ALL", delayMs: 3000 }
+    }, steps: [
+      { id: "one", agent: "a", group: "sources", prompt: "One" },
+      { id: "two", agent: "b", group: "sources", prompt: "Two" },
+      { id: "inside", agent: "c", group: "inner", prompt: "Inside", delayMs: 1000 }
+    ] });
+  h.send(h.reserve("one"), { result: "SUCCESS" });
+  h.advance(3000); h.send(h.reserve("two"), { result: "SUCCESS" });
+  assert.equal(h.run("view").steps.find(row => row.id === "inside").readyAt, 8000);
+  const backup = h.run("export").backup;
+  let state = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 4500 }).state;
+  for (const fields of [{}, { agent: "c" }]) state = Core.apply(state, { type: "pipeline/control", pipelineId: "nested-time", status: "READY", confirmed: true, now: 4500, ...fields }).state;
+  assert.deepEqual(Core.apply(state, { type: "pipeline/view", pipelineId: "nested-time", now: 7999 }).ready, []);
+  assert.deepEqual(Core.apply(state, { type: "pipeline/view", pipelineId: "nested-time", now: 8000 }).ready, ["inside"]);
+});
+
+test("group dependency validation rejects missing targets, ambiguous edges and hidden group cycles", () => {
+  const config = { id: "group-validation", agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [
+    { id: "one", agent: "a", group: "one", prompt: "One" }, { id: "two", agent: "a", group: "two", prompt: "Two" }
+  ] };
+  for (const change of [
+    next => { next.steps[1].needs = [{ group: "missing" }]; },
+    next => { next.steps[1].needs = [{ step: "one", group: "one" }]; },
+    next => { next.steps[1].needs = [{ group: "one", on: "RESULT", resultStep: "two", equals: "go" }]; },
+    next => { next.groupTriggers = { one: { needs: [{ group: "two" }] }, two: { needs: [{ step: "one" }] } }; },
+    next => { next.groupTriggers = { one: { needs: [{ step: "one" }] } }; },
+    next => { next.groupTriggers = { one: { delayMs: -1 } }; }
+  ]) {
+    const next = structuredClone(config); change(next);
+    const errors = Core.apply(undefined, { type: "pipeline/validate", plan: next }).issues;
+    assert.equal(errors[0].severity, "ERROR");
+  }
+});
+
+
+test("scheduled starts are explicitly armed, deduplicated and skip overdue occurrences without overlap", () => {
+  const h = runner({ id: "scheduled", schedule: { startAt: 2000, intervalMs: 10000 }, repeat: 2,
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [{ id: "task", agent: "a", prompt: "Task" }]
+  }, { activate: false });
+  assert.equal(h.run("schedule", { confirmed: true }).started, false, "configuration alone cannot start");
+  h.run("schedule", { enabled: true, confirmed: true });
+  assert.deepEqual(h.run("view").ready, []);
+  assert.equal(h.run("view").nextWakeAt, 2000);
+  h.advance(999); assert.equal(h.run("schedule", { confirmed: true }).started, false);
+  h.advance(1); assert.equal(h.run("schedule", { confirmed: true }).started, true);
+  assert.equal(h.run("schedule", { confirmed: true }).started, false);
+  assert.deepEqual(h.snapshot().pipelines[0].activation, { source: "SCHEDULE", at: 2000, cycle: 1, scheduledAt: 2000 });
+  const first = h.reserve("task"); h.send(first);
+  h.advance(45000);
+  assert.equal(h.run("schedule", { confirmed: true }).started, false, "an active prior run cannot overlap");
+  assert.equal(h.run("view").nextWakeAt, 52000, "missed intervals are skipped directly");
+  h.run("result", { ticket: first, outcome: "SUCCESS", proof: "Completed", confirmed: true });
+  h.send(h.reserve("task"), { result: "SUCCESS" });
+  h.advance(5000);
+  assert.equal(h.run("schedule", { confirmed: true }).started, true);
+  assert.equal(h.run("view").workflowCycle, 3);
+  h.send(h.reserve("task"), { result: "SUCCESS" });
+  assert.deepEqual(h.run("view").ready, ["task"], "each scheduled run keeps its configured two repetitions");
+  h.send(h.reserve("task"), { result: "SUCCESS" });
+  assert.equal(h.run("view").metrics.reserved, 4);
+  h.advance(35000);
+  assert.equal(h.run("schedule", { confirmed: true }).started, true);
+  assert.equal(h.snapshot().pipelines[0].activation.scheduledAt, 82000);
+  assert.equal(h.run("view").nextWakeAt, 92000);
+});
+
+test("manual activation and stopping cannot be confused with scheduled restart or backup import", () => {
+  const config = { id: "schedule-stop", schedule: { startAt: 2000, intervalMs: 10000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [{ id: "task", agent: "a", prompt: "Task", delayMs: 5000 }] };
+  const h = runner(config, { activate: false });
+  h.run("schedule", { enabled: true, confirmed: true });
+  const backup = h.run("export").backup;
+  const imported = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 3000 }).state;
+  assert.equal(Core.apply(imported, { type: "pipeline/schedule", pipelineId: config.id, confirmed: true, now: 3000 }).started, false);
+  h.run("control", { status: "STOPPED", confirmed: true });
+  h.advance(5000);
+  assert.equal(h.run("schedule", { confirmed: true }).started, false);
+  assert.equal(h.run("view").nextWakeAt, undefined);
+  h.run("start", { source: "MANUAL", confirmed: true });
+  assert.equal(h.snapshot().pipelines[0].activation.source, "MANUAL");
+  assert.equal(h.run("view").steps[0].readyAt, 11000);
+  assert.equal(h.snapshot().pipelines[0].schedule.enabled, false, "manual restart does not silently rearm recurrence");
+  h.run("control", { status: "PAUSED", confirmed: true });
+  h.advance(20000);
+  assert.equal(h.run("schedule", { confirmed: true }).started, false);
+});
+
+test("one-shot scheduling and schedule edits require explicit authority and valid finite timestamps", () => {
+  const config = { id: "schedule-validation", schedule: { startAt: 1000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [{ id: "task", agent: "a", prompt: "Task" }] };
+  for (const schedule of [{ startAt: -1 }, { startAt: Infinity }, { startAt: 1000, intervalMs: 0 },
+    { startAt: 1000, intervalMs: 0.5 }, { startAt: Number.MAX_SAFE_INTEGER, intervalMs: 1 }]) {
+    assert.throws(() => runner({ ...config, schedule }, { activate: false }), /Zeit|Intervall/i);
+  }
+  const h = runner(config, { activate: false });
+  assert.throws(() => h.run("update", { plan: { ...config, schedule: { startAt: 2000 } }, origin: "AI", revision: 1, confirmed: true }), /Zeit|genehmig|KI/i);
+  h.run("schedule", { enabled: true, confirmed: true });
+  assert.equal(h.run("schedule", { confirmed: true }).started, true);
+  h.send(h.reserve("task"), { result: "SUCCESS" });
+  h.advance(5000); assert.equal(h.run("schedule", { confirmed: true }).started, false);
+  h.run("update", { plan: { ...config, schedule: { startAt: 9000 } }, revision: 1, confirmed: true });
+  h.advance(10000); assert.equal(h.run("schedule", { confirmed: true }).started, false);
+  h.run("schedule", { enabled: true, confirmed: true });
+  assert.equal(h.run("schedule", { confirmed: true }).started, true);
+});
+
+
+test("restored timing cannot invent an unmet trigger or smuggle an overflowing deadline", () => {
+  const h = runner({ id: "restore-time", agents: [{ id: "a", url: "https://chatgpt.com/c/a" }],
+    groupTriggers: { later: { needs: [{ step: "first" }], delayMs: 2000 } }, steps: [
+      { id: "first", agent: "a", group: "first", prompt: "First" },
+      { id: "after", agent: "a", group: "later", prompt: "After", needs: [{ step: "first" }], delayMs: 5000 }
+    ] });
+  for (const change of [
+    backup => { backup.pipeline.timing.steps.after.triggeredAt = 1000; },
+    backup => { backup.pipeline.timing.groups.later.triggeredAt = 1000; },
+    backup => { backup.pipeline.timing.steps.first.triggeredAt = Number.MAX_SAFE_INTEGER; }
+  ]) {
+    const backup = structuredClone(h.run("export").backup); change(backup);
+    assert.throws(() => Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 3000 }), /Zeit|Auslöser/i);
+  }
+});
+
+test("legacy active state with configured timing requires a confirmed activation timestamp", () => {
+  const h = runner({ id: "legacy-time", preferences: { delayMs: 5000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [{ id: "task", agent: "a", prompt: "Task" }] });
+  const legacy = h.snapshot(); delete legacy.pipelines[0].timing; delete legacy.pipelines[0].activation;
+  assert.deepEqual(Core.apply(legacy, { type: "pipeline/view", pipelineId: "legacy-time", now: 7000 }).ready, []);
+  const resumed = Core.apply(legacy, { type: "pipeline/start", pipelineId: "legacy-time", source: "MANUAL", confirmed: true, now: 7000 }).state;
+  assert.equal(Core.apply(resumed, { type: "pipeline/view", pipelineId: "legacy-time", now: 7000 }).steps[0].readyAt, 12000);
+});
+
+
+test("an armed one-shot schedule cannot gain recurring or earlier authority through AI edits or restart", () => {
+  const config = { id: "armed-authority", schedule: { startAt: 2000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [{ id: "task", agent: "a", prompt: "Task", delayMs: 5000 }] };
+  const h = runner(config, { activate: false });
+  h.run("schedule", { enabled: true, confirmed: true });
+  for (const schedule of [{ startAt: 1000 }, { startAt: 2000, intervalMs: 1000 }]) {
+    assert.throws(() => h.run("update", { plan: { ...config, schedule }, origin: "AI", revision: 1, confirmed: true }), /Zeitpläne/i);
+  }
+  const restarted = Core.apply(structuredClone(h.snapshot()), { type: "pipeline/schedule", pipelineId: config.id, confirmed: true, now: 3000 });
+  assert.equal(restarted.started, true);
+  assert.equal(restarted.state.pipelines[0].schedule.enabled, false);
+  assert.equal(restarted.state.pipelines[0].activation.scheduledAt, 2000);
+  assert.equal(Core.apply(restarted.state, { type: "pipeline/view", pipelineId: config.id, now: 3000 }).steps[0].readyAt, 8000,
+    "a late start delays from actual activation, not an already elapsed due slot");
+  h.run("update", { plan: { ...config, schedule: { startAt: 5000, intervalMs: 10000 } }, revision: 1, confirmed: true });
+  h.advance(9000);
+  assert.equal(h.run("schedule", { confirmed: true }).started, false, "confirmed config edit requires fresh explicit arming");
+});
+
+test("timing also gates observation without creating a send reservation", () => {
+  const h = runner({ id: "observe-delay", agents: [{ id: "a", url: "https://chatgpt.com/c/a" }],
+    steps: [{ id: "watch", agent: "a", action: "OBSERVE", delayMs: 5000 }] });
+  assert.deepEqual(h.run("view").observeReady, []);
+  h.advance(4999); assert.deepEqual(h.run("view").observeReady, []);
+  h.advance(1); assert.deepEqual(h.run("view").observeReady, ["watch"]);
+  assert.equal(h.run("view").metrics.reserved, 0);
+});
+
+
+test("adding scheduled root scope cannot silently invalidate an in-flight receipt", () => {
+  const config = { id: "schedule-edit", agents: [{ id: "a", url: "https://chatgpt.com/c/a" }],
+    steps: [{ id: "task", agent: "a", prompt: "Task" }] };
+  const h = runner(config); const ticket = h.reserve("task"); h.send(ticket);
+  const proposed = { ...config, schedule: { startAt: 2000 } };
+  assert.deepEqual(h.run("preview", { revision: 1, plan: proposed }).changes.active, ["task"]);
+  assert.throws(() => h.run("update", { revision: 1, plan: proposed, confirmed: true }), /laufend|Vorgänge/i);
+  h.run("result", { ticket, outcome: "SUCCESS", proof: "Completed", confirmed: true });
+  h.run("update", { revision: 1, plan: proposed, confirmed: true });
+  assert.equal(h.run("schedule", { confirmed: true }).started, false);
+});
+
+test("each scheduled run resets a conditional child that stopped in its first cycle", () => {
+  const h = runner({ id: "scheduled-child", schedule: { startAt: 1000, intervalMs: 10000 },
+    groupRepeats: { loop: null }, groupRepeatWhile: { loop: { step: "task", equals: "again" } },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [{ id: "task", agent: "a", group: "loop", prompt: "Task" }]
+  }, { activate: false });
+  const complete = route => { const ticket = h.reserve("task"); h.send(ticket); h.run("result", { ticket, outcome: "SUCCESS", output: { route }, proof: "Completed", confirmed: true }); };
+  h.run("schedule", { enabled: true, confirmed: true }); h.run("schedule", { confirmed: true });
+  complete("stop");
+  h.advance(10000); assert.equal(h.run("schedule", { confirmed: true }).started, true);
+  complete("again");
+  assert.deepEqual(h.run("view").ready, ["task"]);
+  complete("stop"); assert.deepEqual(h.run("view").ready, []);
+});
+
+test("a timestamp-less legacy in-flight run cannot be relabeled as a scheduled activation", () => {
+  const h = runner({ id: "legacy-scheduled", schedule: { startAt: 2000, intervalMs: 10000 },
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a" }], steps: [{ id: "task", agent: "a", prompt: "Task" }] });
+  h.send(h.reserve("task"));
+  const saved = h.snapshot(); delete saved.pipelines[0].timing; delete saved.pipelines[0].activation;
+  const armed = Core.apply(saved, { type: "pipeline/schedule", pipelineId: "legacy-scheduled", enabled: true, confirmed: true, now: 1000 }).state;
+  const due = Core.apply(armed, { type: "pipeline/schedule", pipelineId: "legacy-scheduled", confirmed: true, now: 2000 });
+  assert.equal(due.started, false);
+  assert.equal(due.state.pipelines[0].activation, undefined);
+  assert.equal(due.state.pipelines[0].runs.task.status, "WORKING");
+});
+
+
+for (const via of ["step edge", "group gate"]) test(`a late skipped branch anchors a delayed group exit for a ${via}`, () => {
+  const h = runner({ id: "late-group-exit", agents: ["a", "b", "c"].map(id => ({ id, url: `https://chatgpt.com/c/${id}` })),
+    ...(via === "group gate" && { groupTriggers: { target: { needs: [{ group: "source" }], delayMs: 5000 } } }),
+    steps: [
+      { id: "early", agent: "a", group: "source", prompt: "Early" },
+      { id: "decision", agent: "b", group: "outside", prompt: "Decision" },
+      { id: "conditional", agent: "a", group: "source", prompt: "Conditional", needs: [{ step: "decision", on: "RESULT", equals: "include" }] },
+      { id: "after", agent: "c", group: "target", prompt: "After",
+        ...(via === "step edge" && { needs: [{ group: "source" }], delayMs: 5000 }) }
+    ] });
+  h.send(h.reserve("early"), { result: "SUCCESS" });
+  assert.equal(h.run("view").steps.find(row => row.id === "after").readyAt, undefined);
+  h.advance(4000);
+  const ticket = h.reserve("decision"); h.send(ticket);
+  h.run("result", { ticket, outcome: "SUCCESS", output: { route: "exclude" }, proof: "Confirmed branch exclusion", confirmed: true });
+  assert.equal(h.run("view").steps.find(row => row.id === "conditional").status, "SKIPPED");
+  assert.equal(h.run("view").steps.find(row => row.id === "after").readyAt, 10000,
+    "the group exits only when its final branch is excluded at 5000");
+  const saved = structuredClone(h.snapshot());
+  const viewAt = now => Core.apply(saved, { type: "pipeline/view", pipelineId: "late-group-exit", now });
+  assert.deepEqual(viewAt(6000).ready, []);
+  assert.deepEqual(viewAt(9999).ready, []);
+  assert.deepEqual(viewAt(10000).ready, ["after"]);
+  assert.deepEqual(h.snapshot(), saved, "views do not change the confirmed group exit time");
+  const backup = h.run("export").backup;
+  let restored = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 7000 }).state;
+  for (const fields of [{}, { agent: "c" }]) restored = Core.apply(restored, {
+    type: "pipeline/control", pipelineId: "late-group-exit", status: "READY", confirmed: true, now: 7000, ...fields
+  }).state;
+  const restoredView = now => Core.apply(restored, { type: "pipeline/view", pipelineId: "late-group-exit", now });
+  assert.equal(restoredView(9999).steps.find(row => row.id === "after").readyAt, 10000);
+  assert.deepEqual(restoredView(9999).ready, []);
+  assert.deepEqual(restoredView(10000).ready, ["after"]);
+});
+
+
+for (const join of ["ALL", "ANY"]) test(`a skipped ${join} branch resolves at its decisive confirmed exclusion`, () => {
+  const h = runner({ id: "joined-exclusion", agents: ["a", "b", "c"].map(id => ({ id, url: `https://chatgpt.com/c/${id}` })),
+    steps: [
+      { id: "early", agent: "a", group: "source", prompt: "Early" },
+      { id: "first", agent: "b", group: "outside", prompt: "First decision" },
+      { id: "last", agent: "b", group: "outside", prompt: "Last decision" },
+      { id: "conditional", agent: "a", group: "source", prompt: "Conditional", join,
+        needs: [{ step: "first", on: "RESULT", equals: "include" }, { step: "last", on: "RESULT", equals: "include" }] },
+      { id: "after", agent: "c", group: "target", prompt: "After", needs: [{ group: "source" }], delayMs: 5000 }
+    ] });
+  const exclude = step => { const ticket = h.reserve(step); h.send(ticket); h.run("result", {
+    ticket, outcome: "SUCCESS", output: { route: "exclude" }, proof: "Confirmed exclusion", confirmed: true
+  }); };
+  h.send(h.reserve("early"), { result: "SUCCESS" });
+  exclude("first");
+  assert.equal(h.run("view").steps.find(row => row.id === "after").readyAt, join === "ALL" ? 6000 : undefined);
+  h.advance(4000); exclude("last");
+  const deadline = join === "ALL" ? 6000 : 10000;
+  assert.equal(h.run("view").steps.find(row => row.id === "after").readyAt, deadline);
+  assert.deepEqual(h.run("view", { now: deadline - 1 }).ready, []);
+  assert.deepEqual(h.run("view", { now: deadline }).ready, ["after"]);
+});
+
+
+test("shared skipped predecessors resolve within a bounded Core transition and refresh next cycle", () => {
+  const branches = Array.from({ length: 35 }, (_, index) => ({
+    id: `branch${index}`, agent: "a", group: "source", prompt: "Conditional branch",
+    needs: index === 0 ? [{ step: "decision", on: "RESULT", equals: "include" }] :
+      [{ step: `branch${index - 1}` }, ...(index > 1 ? [{ step: `branch${index - 2}` }] : [])]
+  }));
+  const h = runner({ id: "shared-exclusions", repeat: 2,
+    agents: ["a", "b", "c"].map(id => ({ id, url: `https://chatgpt.com/c/${id}` })),
+    steps: [
+      { id: "early", agent: "a", group: "source", prompt: "Early" },
+      { id: "decision", agent: "b", group: "outside", prompt: "Decision" },
+      ...branches,
+      { id: "after", agent: "c", group: "target", prompt: "After", needs: [{ group: "source" }], delayMs: 5000 }
+    ] });
+  for (const deadline of [10000, 20000]) {
+    h.send(h.reserve("early"), { result: "SUCCESS" });
+    h.advance(4000);
+    const ticket = h.reserve("decision"); h.send(ticket);
+    // Bound a real synchronous Core call, not a millisecond benchmark or a mocked evaluator.
+    runInNewContext("complete()", { complete: () => h.run("result", {
+      ticket, outcome: "SUCCESS", output: { route: "exclude" }, proof: "Confirmed shared exclusion", confirmed: true
+    }) }, { timeout: 5000 });
+    const saved = structuredClone(h.snapshot());
+    const viewAt = now => Core.apply(saved, { type: "pipeline/view", pipelineId: "shared-exclusions", now });
+    const waiting = viewAt(deadline - 1);
+    assert.equal(waiting.steps.filter(row => row.status === "SKIPPED").length, branches.length);
+    assert.equal(waiting.steps.find(row => row.id === "after").readyAt, deadline);
+    assert.deepEqual(waiting.ready, []);
+    assert.deepEqual(viewAt(deadline).ready, ["after"]);
+    assert.deepEqual(h.snapshot(), saved, "evaluating shared evidence leaves saved state unchanged");
+    h.advance(5000); h.send(h.reserve("after"), { result: "SUCCESS" });
+    h.advance(1000);
+  }
 });

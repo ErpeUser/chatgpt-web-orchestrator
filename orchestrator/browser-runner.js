@@ -53,13 +53,16 @@
     const owner = () => globalThis.crypto?.randomUUID?.() || `${now()}-${Math.random().toString(36).slice(2)}`;
     function makeJob(view, stepId, ticket, draft, manualApproved = false) {
       const step = view.config.steps.find(entry => entry.id === stepId);
+      const edges = [...view.config.steps.flatMap(other => other.needs),
+        ...Object.values(view.config.groupTriggers ?? {}).flatMap(trigger => trigger.needs)];
       return { ticket, pipelineId: view.config.id, step: stepId, agent: step.agent, completion: step.completion,
         phase: "RESERVED", url: draft.url, createdAt: now(), manualApproved,
         contract: {
           targets: view.config.steps.filter(other => other.promptSources?.some(source => source.type === "RESULT" && source.step === stepId)).map(other => other.id),
           routes: [...new Set([step.repeatWhile,
+            view.config.repeatWhile?.step === stepId && view.config.repeatWhile.equals,
             ...Object.values(view.config.groupRepeatWhile ?? {}).filter(rule => rule.step === stepId).map(rule => rule.equals),
-            ...view.config.steps.flatMap(other => other.needs.filter(edge => edge.step === stepId && edge.on === "RESULT").map(edge => edge.equals))].filter(Boolean))]
+            ...edges.filter(edge => (edge.step ?? edge.resultStep) === stepId && edge.on === "RESULT").map(edge => edge.equals)].filter(Boolean))]
         } };
     }
 
@@ -81,6 +84,7 @@
         const { state } = await read();
         const pipeline = find(state, pipelineId);
         if (!pipeline) throw new Error("Unbekannter Ablauf.");
+        if (options.scheduled === true && (!pipeline.plan.schedule || options.onlyStep)) throw new Error("Zeitplanung braucht einen konfigurierten vollständigen Workflow.");
         if (options.onlyStep && !pipeline.plan.steps.some(step => step.id === options.onlyStep)) throw new Error("Unbekannter Schritt.");
         const supervisors = options.supervisors ?? [];
         if (!Array.isArray(supervisors) || supervisors.some(id => !pipeline.plan.agents.some(agent => agent.id === id))) throw new Error("Unbekannter Supervisor.");
@@ -89,7 +93,11 @@
         runtime.pipelines[pipelineId] = { ...configuration(runtime, pipelineId), enabled: true,
           onlyStep: options.onlyStep || null, supervisors, autoHandoff: options.autoHandoff === true };
         await save(runtime);
-        await action(pipelineId, "control", { status: "READY" });
+        if (options.scheduled === true) {
+          await action(pipelineId, "schedule", { enabled: true });
+          return;
+        }
+        await action(pipelineId, "start", { source: "MANUAL" });
         for (const [agent, record] of Object.entries(pipeline.agents)) {
           if (["DISCONNECTED", "LOGIN", "LIMIT"].includes(record.pauseReason)) await action(pipelineId, "control", {
             agent, status: "READY", ifControlVersion: record.controlVersion ?? 0, ifPauseReason: record.pauseReason });
@@ -359,8 +367,10 @@
         for (const [pipelineId, settings] of Object.entries(runtime.pipelines)) {
           if (!settings.enabled || canceled.has(pipelineId)) continue;
           let view;
-          try { view = await action(pipelineId, "view", { includeReservedDrafts: true }); }
-          catch { continue; }
+          try {
+            await action(pipelineId, "schedule");
+            view = await action(pipelineId, "view", { includeReservedDrafts: true });
+          } catch { continue; }
           // Resume only reservations owned by this runner; manual drafts stay manual.
           for (const { ticket, draft } of view.reservedDrafts ?? []) {
             const job = runtime.jobs[ticket];
@@ -400,7 +410,13 @@
           if (job.phase === "DONE" || run?.ticket !== ticket || terminal(run)) delete runtime.jobs[ticket];
         }
         await save(runtime);
-        return runtime;
+        const wakes = [];
+        for (const pipeline of state.pipelines) {
+          if (!configuration(runtime, pipeline.plan.id).enabled || canceled.has(pipeline.plan.id)) continue;
+          const { nextWakeAt } = await action(pipeline.plan.id, "view");
+          if (nextWakeAt != null) wakes.push(nextWakeAt);
+        }
+        return { ...runtime, ...(wakes.length && { nextWakeAt: Math.min(...wakes) }) };
       });
     }
 
