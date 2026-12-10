@@ -58,8 +58,8 @@
   async function waitFor(readValue, check, duration = 650) {
     const end = Date.now() + duration;
     do {
-      check();
-      const value = readValue();
+      await check();
+      const value = await readValue();
       if (value) return value;
       await new Promise(resolve => setTimeout(resolve, 45));
     } while (Date.now() < end);
@@ -73,8 +73,11 @@
     const opened = new Map();
     const checkedEffort = effortId(effort);
 
-    function check() {
-      if (!guard()) throw new Error("CHECK_REQUIRED");
+    async function check() {
+      if (!await guard()) throw new Error("CHECK_REQUIRED");
+      return checkNative();
+    }
+    function checkNative() {
       const current = scope(conversationUrl);
       if (!current || current.page !== target.page || current.form !== target.form || current.field !== target.field || current.visit !== target.visit) {
         throw new Error("UI_CHANGED");
@@ -87,7 +90,8 @@
     }
 
     async function menu() {
-      check();
+      await check();
+      checkNative();
       const trigger = picker(target);
       const existing = ownedMenu(trigger);
       if (existing && opened.has(existing)) return existing;
@@ -115,7 +119,9 @@
       let options = rows(container).filter(modelId);
       const expand = unique(visible(container, '[data-model-picker-view-toggle="true"]'));
       if (!options.some(row => modelId(row) === model) && expand && enabled(expand)) {
-        check();
+        await check();
+        checkNative();
+        if (!shown(expand) || !enabled(expand) || ownedMenu(picker(target)) !== container) throw new Error("UI_CHANGED");
         expand.click();
         await waitFor(() => {
           const expanded = ownedMenu(picker(target));
@@ -132,9 +138,11 @@
       if (matches.length > 1) throw new Error("UI_CHANGED");
       const desired = matches[0];
       if (!desired || !enabled(desired)) throw new Error("PREFERRED_UNAVAILABLE");
-      check();
+      await check();
+      checkNative();
+      if (!shown(desired) || !enabled(desired) || ownedMenu(picker(target)) !== container) throw new Error("UI_CHANGED");
       desired.click();
-      if (!await waitFor(() => check().model === model, check)) throw new Error("MODEL_MISMATCH");
+      if (!await waitFor(() => read({ conversationUrl }).model === model, check)) throw new Error("MODEL_MISMATCH");
     }
 
     async function selectEffort() {
@@ -147,14 +155,16 @@
       const [direct] = matching;
       if (direct) {
         if (!enabled(direct)) throw new Error("PREFERRED_UNAVAILABLE");
-        check();
+        await check();
+        checkNative();
+        if (!shown(direct) || !enabled(direct) || ownedMenu(picker(target)) !== container) throw new Error("UI_CHANGED");
         direct.click();
-        if (await waitFor(() => check().effort === checkedEffort, check)) return;
+        if (await waitFor(() => read({ conversationUrl }).effort === checkedEffort, check)) return;
       }
 
       const attempted = new Set();
       while (attempted.size < effortOrder.length) {
-        const current = check().effort;
+        const current = (await check()).effort;
         if (current === checkedEffort) return;
         if (attempted.has(current)) break;
         attempted.add(current);
@@ -175,25 +185,29 @@
         }
         const keyTarget = track.closest('[data-reasoning-slider="true"]') || track.querySelector('[data-orientation="horizontal"][aria-disabled="false"]') || slider;
         if (!enabled(keyTarget)) throw new Error("PREFERRED_UNAVAILABLE");
-        check();
+        await check();
+        checkNative();
+        if (!shown(keyTarget) || !enabled(keyTarget) || ownedMenu(picker(target)) !== container) throw new Error("UI_CHANGED");
         key(keyTarget, desired > index ? "ArrowRight" : "ArrowLeft");
-        if (!await waitFor(() => check().effort !== current, check)) break;
+        if (!await waitFor(() => read({ conversationUrl }).effort !== current, check)) break;
       }
       throw new Error("EFFORT_MISMATCH");
     }
 
     try {
-      if (model && check().model !== model) await selectModel();
-      if (checkedEffort && check().effort !== checkedEffort) await selectEffort();
+      if (model && (await check()).model !== model) await selectModel();
+      if (checkedEffort && (await check()).effort !== checkedEffort) await selectEffort();
     } finally {
-      if (guard() && scope(conversationUrl)?.form === target.form) {
-        for (const [container, trigger] of opened) {
-          if (ownedMenu(trigger) === container) key(container.contains(document.activeElement) ? document.activeElement : container, "Escape");
+      const mayClean = async () => { try { await check(); return true; } catch { return false; } };
+      const stillNative = () => { try { checkNative(); return true; } catch { return false; } };
+      for (const [container, trigger] of opened) {
+        if (await mayClean() && stillNative() && ownedMenu(trigger) === container) {
+          key(container.contains(document.activeElement) ? document.activeElement : container, "Escape");
         }
-        if (focus?.isConnected && target.form.contains(focus)) focus.focus({ preventScroll: true });
       }
+      if (await mayClean() && stillNative() && focus?.isConnected && target.form.contains(focus)) focus.focus({ preventScroll: true });
     }
-    const verified = check();
+    const verified = await check();
     if (model && verified.model !== model) throw new Error("MODEL_MISMATCH");
     if (checkedEffort && verified.effort !== checkedEffort) throw new Error("EFFORT_MISMATCH");
     return verified;

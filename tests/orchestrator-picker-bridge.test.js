@@ -43,7 +43,7 @@ function fixture() {
     console, setTimeout, clearTimeout, importScripts() {},
     chrome: {
       action: { onClicked: { addListener: callback => { onClick = callback; } } },
-      runtime: { openOptionsPage: async () => { studioOpens += 1; } },
+      runtime: { onMessage: { addListener: () => {} }, openOptionsPage: async () => { studioOpens += 1; } },
       storage: { session: {
         get: async key => ({ [key]: session[key] }),
         set: async value => Object.assign(session, value)

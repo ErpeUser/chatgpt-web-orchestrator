@@ -355,6 +355,8 @@
   }
 
   function migrate(state, chatId) {
+    if (state.automation != null) need(typeof state.automation.stopped === "boolean" &&
+      Number.isSafeInteger(state.automation.version) && state.automation.version >= 0, "Ungültige globale Ausführungssteuerung.", "INVALID_CONTROL", "automation");
     for (const key of ["preferences", "lockedPreferences"]) {
       if (Object.hasOwn(state, key)) state[key] = preferenceLayer(state[key], key);
     }
@@ -472,7 +474,8 @@
     const bootstrap = value(pipeline.agents, agentId)?.bootstrap;
     const destination = bootstrap?.destination;
     const binding = destination?.binding;
-    if (!binding || bootstrap.status !== "SUBMITTING") return false;
+    if (!binding || !canHandoff(state, pipeline, lookup(pipeline.plan.steps, bootstrap.step)) || bootstrap.status !== "SUBMITTING" ||
+      bootstrap.sendControlKey !== controlKey(state, pipeline, lookup(pipeline.plan.steps, bootstrap.step))) return false;
     const matches = destination.chatId ? binding.url === observed?.conversationUrl :
       Number.isSafeInteger(binding.tabId) && Boolean(binding.documentId) && binding.tabId === observed?.tabId &&
       binding.documentId === observed?.documentId && destination.documentUrl === observed?.conversationUrl;
@@ -493,7 +496,7 @@
     for (const step of pipeline.plan.steps) {
       const run = current(pipeline, step.id);
       if (!unsent(run)) continue;
-      if (!maySend(pipeline, step)) run.suspended = true;
+      if (!maySend(state, pipeline, step)) run.suspended = true;
       else if (suspended(run) && !capacityReason(pipeline, step) && reservationRevision(pipeline, step, run) && currentInputs(state, pipeline, step, run) &&
         resourcesAvailable(state, resources(pipeline, step), run.ticket)) delete run.suspended;
     }
@@ -510,6 +513,7 @@
 
   function pauseAll(state) {
     for (const pipeline of state.pipelines ?? []) {
+      pipeline.controlVersion = after(pipeline.controlVersion ?? 0, 1);
       if (pipeline.status !== "STOPPED") pipeline.status = "PAUSED";
       if (pipeline.schedule) pipeline.schedule.enabled = false;
       refreshClaims(state, pipeline);
@@ -530,6 +534,7 @@
   }
 
   const iteration = (pipeline, step) => value(pipeline.iterations ?? {}, step.id) ?? 1;
+  const iterationRound = (pipeline, step) => iteration(pipeline, step) - (value(pipeline.iterationStarts ?? {}, step.id) ?? 1) + 1;
   const cycle = (pipeline, group) => value(pipeline.cycles ?? {}, group) ?? 1;
   const repeatLimit = (pipeline, group) => group === rootGroup ? stepRepeat(pipeline.plan) : repeatCount(value(pipeline.plan.groupRepeats ?? {}, group));
   const cycleKey = key => key === rootGroup ? key : id(key);
@@ -543,9 +548,28 @@
     return pendingBootstrap(agent) && agent.bootstrap.step === step.id;
   };
   const hasSendBinding = (pipeline, step) => step?.action === "SEND" && Boolean(lookup(pipeline.plan.agents, step.agent)?.chatId);
-  const mayAct = (pipeline, step) => pipeline.status === "READY" && !groupPaused(pipeline, step) &&
+  const inScope = (pipeline, step) => Boolean(step) && (pipeline.execution?.stepIds == null || pipeline.execution.stepIds.includes(step.id));
+  const controlsAllow = (state, pipeline, step) => !state.automation?.stopped && inScope(pipeline, step) &&
+    pipeline.status === "READY" && !groupPaused(pipeline, step) && !value(pipeline.stepControls ?? {}, step.id);
+  const mayAct = (state, pipeline, step) => controlsAllow(state, pipeline, step) &&
     value(pipeline.agents, step.agent).status === "READY" && !pendingBootstrap(value(pipeline.agents, step.agent)) && !pendingFor(pipeline, step);
-  const maySend = (pipeline, step) => hasSendBinding(pipeline, step) && mayAct(pipeline, step);
+
+  // A correlated native operation must retain the authority it started with across awaits.
+  // This also supports target preparation before a SEND reservation exists.
+  function controlKey(state, pipeline, step) {
+    if (!step || !lookup(pipeline.plan.steps, step.id)) return null;
+    const agent = value(pipeline.agents, step.agent);
+    const binding = lookup(pipeline.plan.agents, step.agent);
+    return JSON.stringify([pipeline.plan.id, step.id, state.automation?.version ?? 0, pipeline.controlVersion ?? 0,
+      ancestry(pipeline.plan, step.group).map(group => [group, value(pipeline.groupControlVersions ?? {}, group) ?? 0]),
+      value(pipeline.stepControlVersions ?? {}, step.id) ?? 0, agent.generation, agent.controlVersion ?? 0,
+      pipeline.revision, scope(pipeline, step).key, binding.target, binding.binding, expected(state, pipeline, step)]);
+  }
+
+  function canHandoff(state, pipeline, step) {
+    return controlsAllow(state, pipeline, step) && (!pendingFor(pipeline, step) || pipeline.pending?.active.includes(step.id));
+  }
+  const maySend = (state, pipeline, step) => hasSendBinding(pipeline, step) && mayAct(state, pipeline, step);
 
   function scope(pipeline, step) {
     const groups = scopeGroups(pipeline, step);
@@ -790,7 +814,7 @@
       const row = { ...run, id: step.id, agent: step.agent, action: step.action, group: step.group, cycle: cycle(pipeline, selectedCycle),
         physicalKey: physicalKey(pipeline, lookup(pipeline.plan.agents, step.agent)),
         ...(readyAt != null && { readyAt }),
-        iteration: iteration(pipeline, step), eventScope: eventScope.key, expected: settings, execution: settings.execution,
+        iteration: iterationRound(pipeline, step), eventScope: eventScope.key, expected: settings, execution: settings.execution,
         repeatStop: run.repeatStop ?? scopeGroups(pipeline, step).map(group => repeatMessages[value(pipeline.closedGroups ?? {}, group)]).find(Boolean),
         missingEvents: step.events.filter(event => !events.includes(event)),
         dependencies: step.needs.map(edge => ({ ...edge, status: linkStatus(step, edge) })),
@@ -800,12 +824,15 @@
       const dependency = dependencyStatus(step);
       const capacity = capacityReason(pipeline, step, inProgress);
       if (dependency === "SKIPPED") return { ...row, status: "SKIPPED", reason: "Abhängigkeitsbedingung nicht eingetreten." };
+      if (state.automation?.stopped) return { ...row, status: "WAITING", reasonCode: "GLOBAL_STOPPED", reason: "Globaler Notstopp; ausdrücklich neu starten." };
+      if (!inScope(pipeline, step)) return { ...row, status: "WAITING", reasonCode: "OUTSIDE_SCOPE", reason: "Außerhalb der gewählten Ausführung." };
+      if (value(pipeline.stepControls ?? {}, step.id)) return { ...row, status: "WAITING", reasonCode: "STEP_PAUSED", reason: "Schritt pausiert oder gestoppt." };
       let reason = "";
       if (pendingFor(pipeline, step)) reason = "Wartet auf eine bestätigte Planänderung.";
       else if (pendingBootstrap(agent)) reason = "Wartet auf die Klärung des vorbereiteten Chatwechsels.";
       else if (step.action === "SEND" ? !hasSendBinding(pipeline, step) :
         JSON.parse(row.physicalKey)[0] === "NEW") reason = "Die Chatbindung steht noch aus.";
-      else if (!mayAct(pipeline, step)) reason = "Pausiert oder gestoppt.";
+      else if (!mayAct(state, pipeline, step)) reason = "Pausiert oder gestoppt.";
       else if (dependency === "WAITING") reason = "Wartet auf vorherige Ergebnisse.";
       else if (row.missingEvents.length) reason = "Wartet auf bestätigtes Ereignis.";
       else if (!pipeline.timing && (settings.delayMs > 0 || groups.some(group => value(pipeline.plan.groupTriggers, group))))
@@ -827,16 +854,19 @@
       unknown: recordedRuns(pipeline).filter(run => run.status === "UNKNOWN").length
     };
     const priorities = new Map(pipeline.plan.steps.map(step => [step.id, step.priority ?? 0]));
-    const wakes = steps.filter(row => row.status === "WAITING" && mayAct(pipeline, lookup(pipeline.plan.steps, row.id)))
+    const wakes = steps.filter(row => row.status === "WAITING" && mayAct(state, pipeline, lookup(pipeline.plan.steps, row.id)))
       .flatMap(row => [row.readyAt, row.retryAt]).filter(time => time > now);
     if (pipeline.schedule?.enabled && pipeline.schedule.nextAt > now) wakes.push(pipeline.schedule.nextAt);
     return {
       ...(wakes.length && { nextWakeAt: Math.min(...wakes) }),
       ...(pipeline.plan.schedule && { schedule: { enabled: false, ...pipeline.schedule } }),
+      globalStopped: state.automation?.stopped === true,
+      execution: pipeline.execution ?? { stepIds: null, test: false },
       config: pipeline.plan, revision: pipeline.revision, steps, metrics, workflowCycle: cycle(pipeline, rootGroup),
       budgetRemaining: pipeline.plan.agents.some(agent => agent.budget === null) ? null :
         pipeline.plan.agents.reduce((total, agent) => total + agent.budget - value(pipeline.agents, agent.id).used, 0),
-      pending: pipeline.pending && { active: pipeline.pending.active, issue: pipeline.pending.issue },
+      pending: pipeline.pending && { active: pipeline.pending.active, issue: pipeline.pending.issue,
+        issueCode: pipeline.pending.issueCode, issuePath: pipeline.pending.issuePath },
       ready: steps.filter(step => step.status === "READY" && step.action === "SEND").map(step => step.id).sort((a, b) => priorities.get(b) - priorities.get(a)),
       observeReady: steps.filter(step => step.status === "READY" && step.action === "OBSERVE").map(step => step.id)
     };
@@ -901,7 +931,7 @@
     const ticket = JSON.stringify([pipeline.plan.id, pipeline.revision, stepId, agent.generation, binding.chatId, pipeline.sequence]);
     const run = {
       status: "RESERVED", ticket, attempts: before.attempts + 1, generation: agent.generation,
-      reservedAt: now, scope: scope(pipeline, step).key, reservedAgent: step.agent,
+      reservedAt: now, scope: scope(pipeline, step).key, reservedAgent: step.agent, proposalControlKey: controlKey(state, pipeline, step),
       ...(owner != null && { owner: info(owner, 128) }),
       ...(inputs.versions.length && { inputVersions: inputs.versions }),
       ...(before.checkpoint && { checkpoint: before.checkpoint })
@@ -910,9 +940,9 @@
     return { ticket, draft: formatDraft(state, pipeline, step, run, inputs, pipeline.revision) };
   }
 
-  function observeReply(pipeline, step, run, observation, output, now) {
+  function observeReply(state, pipeline, step, run, observation, output, now) {
     need(run.status === "OBSERVING" && run.generation === value(pipeline.agents, step.agent).generation &&
-      run.scope === scope(pipeline, step).key && mayAct(pipeline, step) && observation?.bindingKey === run.observationTicket &&
+      run.scope === scope(pipeline, step).key && mayAct(state, pipeline, step) && observation?.bindingKey === run.observationTicket &&
       JSON.parse(run.observationTicket)[4] === physicalKey(pipeline, lookup(pipeline.plan.agents, step.agent)),
     "Die Antwortbeobachtung ist pausiert oder veraltet.");
     watch(run, observation, now);
@@ -950,7 +980,7 @@
       scope: scope(pipeline, step).key, baselineReplySequence: Math.max(cursor?.replySequence ?? 0, existing ? action.observation.replySequence : 0),
       ...((existing || cursor) && { baselineReplyId: existing ? action.observation.replyId : cursor.replyId }) };
     put(pipeline.runs, step.id, run);
-    const accepted = observeReply(pipeline, step, run, { ...action.observation, bindingKey: observationTicket }, action.output, now);
+    const accepted = observeReply(state, pipeline, step, run, { ...action.observation, bindingKey: observationTicket }, action.output, now);
     return { observationTicket, accepted };
   }
 
@@ -961,9 +991,9 @@
       step.reference && "Lies die aktuelle Anweisung und die letzte Quittung an dieser Referenz: " + step.reference,
       run.checkpoint && "Setze ausschließlich den bestätigten offenen Schritt ab diesem Checkpoint fort: " + run.checkpoint,
       "Ausführung " + step.id + " · Plan " + revision + " · Chat-Generation " + run.generation +
-        " · Durchlauf " + iteration(pipeline, step) + "."
+        " · Durchlauf " + iterationRound(pipeline, step) + "."
     ].filter(Boolean).join("\n\n");
-    return { text, expected: expected(state, pipeline, step), url: lookup(pipeline.plan.agents, step.agent).url };
+    return { text, expected: expected(state, pipeline, step), url: lookup(pipeline.plan.agents, step.agent).url, revision, proposalControlKey: run.proposalControlKey };
   }
 
   function reservationRevision(pipeline, step, run) {
@@ -981,7 +1011,7 @@
   function reservedDrafts(state, pipeline) {
     return liveRuns(pipeline).flatMap(step => {
       const run = current(pipeline, step.id);
-      if (!unsent(run) || !maySend(pipeline, step) || !ownsSend(state, pipeline, step, run)) return [];
+      if (!unsent(run) || !maySend(state, pipeline, step) || !ownsSend(state, pipeline, step, run)) return [];
       const revision = reservationRevision(pipeline, step, run);
       const inputs = currentInputs(state, pipeline, step, run);
       return revision && inputs ? [{
@@ -1099,9 +1129,17 @@
     return { agents, steps, active: affected, invalidated };
   }
 
+  function executionScope(plan, raw, allowEmpty = false) {
+    if (raw == null) return null;
+    need(Array.isArray(raw) && (allowEmpty || raw.length > 0) && raw.every(key => typeof key === "string" && lookup(plan.steps, key)),
+      "Wähle vorhandene Schritte für die Ausführung.");
+    return unique(raw);
+  }
+
   function initial(plan) {
     return {
       plan, status: "PAUSED", revision: 1, sequence: 0, events: [], groups: {}, runs: {}, retired: [], history: [],
+      execution: { stepIds: null, test: false },
       agents: Object.fromEntries(plan.agents.map(agent => [agent.id, { generation: 1, used: 0, status: "READY" }]))
     };
   }
@@ -1130,12 +1168,21 @@
 
   function resetCycle(pipeline, group, members, children) {
     for (const step of members) {
+      const next = after(iteration(pipeline, step), 1);
       archiveRun(pipeline, step);
-      if (pipeline.iterations) delete pipeline.iterations[step.id];
+      if (group == null) {
+        put(pipeline.iterations ??= {}, step.id, next);
+        put(pipeline.iterationStarts ??= {}, step.id, next);
+      } else {
+        if (pipeline.iterations) delete pipeline.iterations[step.id];
+        if (pipeline.iterationStarts) delete pipeline.iterationStarts[step.id];
+      }
     }
+    if (group == null) return;
     for (const child of children) {
       if (pipeline.cycles) delete pipeline.cycles[child];
       if (pipeline.closedGroups) delete pipeline.closedGroups[child];
+      if (pipeline.groupStarts) delete pipeline.groupStarts[child];
     }
     if (pipeline.closedGroups) delete pipeline.closedGroups[group];
     put(pipeline.cycles ??= {}, group, after(cycle(pipeline, group), 1));
@@ -1148,7 +1195,7 @@
     };
     for (const step of pipeline.plan.steps) {
       const run = current(pipeline, step.id);
-      if (run.status !== "SUCCESS" || run.repeatStop || handoffPendingFor(pipeline, step) || !belowLimit(iteration(pipeline, step), stepRepeat(step))) continue;
+      if (!inScope(pipeline, step) || run.status !== "SUCCESS" || run.repeatStop || handoffPendingFor(pipeline, step) || !belowLimit(iterationRound(pipeline, step), stepRepeat(step))) continue;
       if (step.repeatWhile && run.output?.route !== step.repeatWhile) run.repeatStop = repeatMessages.CONDITION;
       else if (step.action === "SEND" && remaining(step.agent) < 1) run.repeatStop = repeatMessages.BUDGET;
       else {
@@ -1166,7 +1213,7 @@
       for (const [group, limit] of repeating) {
         if (value(pipeline.closedGroups ?? {}, group)) continue;
         const members = pipeline.plan.steps.filter(step => group === rootGroup || ancestry(pipeline.plan, step.group).includes(group));
-        if (members.some(step => handoffPendingFor(pipeline, step))) continue;
+        if (!members.every(step => inScope(pipeline, step)) || members.some(step => handoffPendingFor(pipeline, step))) continue;
         const children = repeating.filter(([child]) => child !== group &&
           (group === rootGroup || (child !== rootGroup && ancestry(pipeline.plan, child).includes(group))));
         if (children.some(([child]) => !value(pipeline.closedGroups ?? {}, child))) continue;
@@ -1180,7 +1227,7 @@
           if (statuses[index] === "SUCCESS" && step.action === "SEND") minimum.set(step.agent, (minimum.get(step.agent) ?? 0) + 1);
         });
         const status = statuses.includes("FAILURE") || !statuses.includes("SUCCESS") ? "UNSUCCESSFUL" :
-          !belowLimit(group === rootGroup ? cycle(pipeline, group) - (pipeline.activation?.cycle ?? 1) + 1 : cycle(pipeline, group), limit) ? "COMPLETE" :
+          !belowLimit(cycle(pipeline, group) - (group === rootGroup ? pipeline.activation?.cycle ?? 1 : value(pipeline.groupStarts ?? {}, group) ?? 1) + 1, limit) ? "COMPLETE" :
           rule && current(pipeline, rule.step).output?.route !== rule.equals ? "CONDITION" :
           [...minimum].some(([agent, used]) => remaining(agent) < used) ? "BUDGET" : null;
         if (status) {
@@ -1192,14 +1239,24 @@
     }
   }
 
-  function runComplete(pipeline) {
+  function runComplete(pipeline, members = pipeline.plan.steps) {
     const { dependencyStatus } = dependencyStates(pipeline);
-    return pipeline.plan.steps.every(step => terminal.has(dependencyStatus(step)) || dependencyStatus(step) === "SKIPPED") &&
-      !Object.values(pipeline.agents).some(pendingBootstrap);
+    return members.every(step => terminal.has(dependencyStatus(step)) || dependencyStatus(step) === "SKIPPED") &&
+      !members.some(step => pendingBootstrap(value(pipeline.agents, step.agent)));
   }
 
   function activate(state, pipeline, now, source, scheduledAt) {
-    if (runComplete(pipeline)) {
+    const selected = pipeline.execution?.stepIds && pipeline.plan.steps.filter(step => inScope(pipeline, step));
+    if (selected && selected.length < pipeline.plan.steps.length && runComplete(pipeline, selected)) {
+      const groups = [...new Set(selected.flatMap(step => ancestry(pipeline.plan, step.group)))];
+      const completeGroups = groups.filter(group => membersOf(pipeline, group).every(step => inScope(pipeline, step)));
+      const roots = completeGroups.filter(group => !ancestry(pipeline.plan, group).slice(1).some(parent => completeGroups.includes(parent)));
+      for (const group of roots) {
+        resetCycle(pipeline, group, membersOf(pipeline, group), groups.filter(child => child !== group && ancestry(pipeline.plan, child).includes(group)));
+        put(pipeline.groupStarts ??= {}, group, cycle(pipeline, group));
+      }
+      resetCycle(pipeline, null, selected.filter(step => !ancestry(pipeline.plan, step.group).some(group => roots.includes(group))), []);
+    } else if (runComplete(pipeline)) {
       resetCycle(pipeline, rootGroup, pipeline.plan.steps, Object.keys(pipeline.plan.groupRepeats));
       delete pipeline.timing;
     }
@@ -1208,6 +1265,7 @@
       pipeline.activation = { source, at: now, cycle: cycle(pipeline, rootGroup), ...(scheduledAt != null && { scheduledAt }) };
     }
     pipeline.status = "READY";
+    pipeline.controlVersion = after(pipeline.controlVersion ?? 0, 1);
     refreshTiming(state, pipeline, now);
     refreshClaims(state, pipeline);
   }
@@ -1218,11 +1276,16 @@
       need(typeof action.enabled === "boolean" && action.origin !== "AI" && (!action.enabled || config), "Ein genehmigter Zeitplan ist erforderlich.");
       pipeline.schedule = { ...pipeline.schedule, enabled: action.enabled,
         ...(action.enabled && { nextAt: pipeline.schedule?.nextAt ?? config.startAt }) };
+      if (action.enabled) {
+        pipeline.controlVersion = after(pipeline.controlVersion ?? 0, 1);
+        pipeline.execution = { stepIds: null, test: false };
+        if (state.automation) state.automation.stopped = false;
+      }
       if (action.enabled && pipeline.status === "STOPPED") pipeline.status = "PAUSED";
       return false;
     }
     const scheduled = pipeline.schedule;
-    if (!config || !scheduled?.enabled || pipeline.status === "STOPPED" || now < scheduled.nextAt) return false;
+    if (state.automation?.stopped || !config || !scheduled?.enabled || pipeline.status === "STOPPED" || now < scheduled.nextAt) return false;
     const due = config.intervalMs == null ? scheduled.nextAt : after(scheduled.nextAt,
       Math.floor((now - scheduled.nextAt) / config.intervalMs) * config.intervalMs);
     if (config.intervalMs != null) scheduled.nextAt = after(due, config.intervalMs);
@@ -1269,6 +1332,12 @@
       if (!lookup(plan.steps, step.id)) archiveRun(pipeline, step);
     }
     pipeline.plan = plan;
+    for (const field of ["stepControls", "stepControlVersions"]) if (pipeline[field]) {
+      pipeline[field] = Object.fromEntries(Object.entries(pipeline[field]).filter(([key]) => lookup(plan.steps, key)));
+    }
+    if (pipeline.groupControlVersions) pipeline.groupControlVersions = Object.fromEntries(Object.entries(pipeline.groupControlVersions)
+      .filter(([key]) => plan.steps.some(step => ancestry(plan, step.group).includes(key))));
+    if (pipeline.execution?.stepIds) pipeline.execution.stepIds = pipeline.execution.stepIds.filter(key => lookup(plan.steps, key));
     pipeline.revision += 1;
     pipeline.agents = { ...Object.fromEntries(plan.agents.map(agent => [agent.id, { used: 0, generation: 1, status: "READY" }])), ...pipeline.agents };
     delete pipeline.pending;
@@ -1285,10 +1354,19 @@
     }
   }
 
-  function deferUpdate(pipeline, plan, changes, origin) {
+  function verifyProposal(state, pipeline, proposal, revision) {
+    const source = lookup(pipeline.plan.steps, proposal.step);
+    const run = source && current(pipeline, source.id);
+    need(source && run?.ticket === proposal.ticket && reservationRevision(pipeline, source, run) === revision &&
+      controlsAllow(state, pipeline, source) && value(pipeline.agents, source.agent).status === "READY" &&
+      run.proposalControlKey === proposal.controlKey && proposal.controlKey === controlKey(state, pipeline, source),
+      "Der Planvorschlag gehört zu einer veralteten Ausführungsfreigabe.", "CONTROL_REVOKED", "proposal");
+  }
+
+  function deferUpdate(pipeline, plan, changes, origin, proposal) {
     const blocked = [...new Set([...changes.steps, ...changes.active, ...changes.invalidated,
       ...pipeline.plan.steps.filter(step => changes.agents.includes(step.agent)).map(step => step.id)])];
-    pipeline.pending = { revision: pipeline.revision, plan, origin, active: changes.active, blocked };
+    pipeline.pending = { revision: pipeline.revision, plan, origin, active: changes.active, blocked, ...(proposal && { proposal }) };
   }
 
   function transition(state, pipeline, now) {
@@ -1305,11 +1383,14 @@
     if (pending && !pending.issue) {
       try {
         need(pending.revision === pipeline.revision, "Die Ablaufversion der vorgemerkten Änderung ist veraltet.");
+        if (pending.proposal) verifyProposal(state, pipeline, pending.proposal, pending.revision);
         const changes = edits(state, pipeline, pending.plan, pending.origin);
         if (changes.active.length) pending.active = changes.active;
         else revise(pipeline, pending.plan, changes, false);
       } catch (error) {
         pending.issue = error.message;
+        pending.issueCode = error.code ?? "PLAN_CHANGE_REJECTED";
+        pending.issuePath = error.path ?? "plan";
       }
     }
     advanceCycles(pipeline);
@@ -1322,7 +1403,8 @@
   }
 
   function canCopy(state, pipeline, step, run) {
-    return maySend(pipeline, step) && ownsSend(state, pipeline, step, run) &&
+    return maySend(state, pipeline, step) && ownsSend(state, pipeline, step, run) &&
+      (run.status !== "SUBMITTING" || run.sendControlKey === controlKey(state, pipeline, step)) &&
       Boolean(reservationRevision(pipeline, step, run) && currentInputs(state, pipeline, step, run));
   }
 
@@ -1423,10 +1505,11 @@
   }
 
   function restoreCycles(saved, restored, seenSequences, reservedByAgent, seenObservations) {
-    for (const field of ["cycles", "iterations"]) {
+    for (const field of ["cycles", "iterations", "iterationStarts", "groupStarts"]) {
       if (saved[field] != null) restored[field] = Object.fromEntries(Object.entries(saved[field]).map(([key, count]) => {
-        need(positive(count), "Ungültiger gespeicherter Zyklus.");
-        return [field === "cycles" ? cycleKey(key) : id(key), count];
+        need(positive(count) && (field !== "iterationStarts" || count <= (value(restored.iterations ?? {}, key) ?? 1)) &&
+          (field !== "groupStarts" || count <= cycle(restored, key)), "Ungültiger gespeicherter Zyklus.");
+        return [["cycles", "groupStarts"].includes(field) ? cycleKey(key) : id(key), count];
       }));
     }
     if (saved.templateRevisions != null) {
@@ -1580,6 +1663,7 @@
     const restored = initial(plan);
     restored.revision = saved.revision;
     restored.sequence = saved.sequence;
+    restored.execution = { stepIds: executionScope(plan, saved.execution?.stepIds, true), test: saved.execution?.test === true };
     restored.events = unique(list(saved.events).map(id));
     restored.retired = unique(list(saved.retired).map(id));
     need(plan.agents.every(agent => !restored.retired.includes(agent.chatId)), "Die Sicherung bindet einen abgelösten Chat.");
@@ -1603,6 +1687,19 @@
     restoreConsumption(saved, restored);
     restoreObservationState(saved, restored);
     const seenObservations = new Set();
+    need(saved.controlVersion == null || Number.isSafeInteger(saved.controlVersion) && saved.controlVersion >= 0, "Ungültige Ausführungssteuerung.");
+    restored.controlVersion = after(saved.controlVersion ?? 0, 1);
+    for (const [field, valid] of [["stepControlVersions", key => lookup(plan.steps, key)],
+      ["groupControlVersions", key => plan.steps.some(step => ancestry(plan, step.group).includes(key))]]) {
+      restored[field] = Object.fromEntries(Object.entries(saved[field] ?? {}).map(([key, version]) => {
+        need(valid(key) && Number.isSafeInteger(version) && version >= 0, "Ungültige Ausführungssteuerung.");
+        return [key, version];
+      }));
+    }
+    restored.stepControls = Object.fromEntries(Object.entries(saved.stepControls ?? {}).map(([key, status]) => {
+      need(lookup(plan.steps, key) && ["PAUSED", "STOPPED"].includes(status), "Ungültige Schrittsteuerung.");
+      return [key, status];
+    }));
     restored.groups = Object.fromEntries(Object.entries(saved.groups ?? {}).filter(([, status]) => ["PAUSED", "STOPPED"].includes(status)));
     const seenSequences = new Set();
     const reservedByAgent = new Map();
@@ -1685,8 +1782,12 @@
       need(saved.pending.revision === restored.revision, "Die vorgemerkte Ablaufversion in der Sicherung ist veraltet.");
       const next = normalize(saved.pending.plan, chatId, state);
       const changes = edits(state, restored, next, saved.pending.origin);
-      deferUpdate(restored, next, changes, saved.pending.origin);
-      if (saved.pending.issue) restored.pending.issue = info(saved.pending.issue, 512);
+      deferUpdate(restored, next, changes, saved.pending.origin, saved.pending.proposal);
+      if (saved.pending.proposal) {
+        restored.pending.issue = "Der wiederhergestellte Planvorschlag braucht eine aktuelle Freigabe.";
+        restored.pending.issueCode = "CONTROL_REVOKED";
+        restored.pending.issuePath = "proposal";
+      } else if (saved.pending.issue) restored.pending.issue = info(saved.pending.issue, 512);
       else if (!changes.active.length) {
         revise(restored, next, changes, false);
         transition(state, restored, now);
@@ -1716,12 +1817,18 @@
     if (!["view", "preview", "export", "pickerTarget"].includes(type)) {
       need(action.confirmed === true, "Eine ausdrückliche Bestätigung ist erforderlich.");
     }
+    if (type === "stopAll") {
+      state.automation = { stopped: true, version: after(state.automation?.version ?? 0, 1) };
+      pauseAll(state);
+      for (const pipeline of state.pipelines) pipeline.status = "STOPPED";
+      return { state };
+    }
     if (type === "pickerTarget") {
       const targets = state.pipelines.flatMap(pipeline => liveRuns(pipeline).flatMap(step => {
         const run = current(pipeline, step.id);
         const agent = lookup(pipeline.plan.agents, step.agent);
         return run.status === "RESERVED" && agent.url === action.conversationUrl && canCopy(state, pipeline, step, run) ?
-          [{ ticket: run.ticket, expected: expected(state, pipeline, step) }] : [];
+          [{ ticket: run.ticket, expected: expected(state, pipeline, step), controlKey: controlKey(state, pipeline, step) }] : [];
       }));
       return { state, target: targets.length === 1 ? targets[0] : null };
     }
@@ -1748,7 +1855,7 @@
     if (type === "view") return { state, ...inspect(state, pipeline, now),
       ...(action.includeReservedDrafts === true && { reservedDrafts: reservedDrafts(state, pipeline) }) };
     if (["reserve", "reserveBatch", "observe", "preview", "update", "rollback"].includes(type)) {
-      need(action.revision === pipeline.revision, "Die Ablaufversion ist veraltet.");
+      need(action.revision === pipeline.revision, "Die Ablaufversion ist veraltet.", "STALE_REVISION", "revision");
     }
     if (type === "observe") {
       const result = startObservation(state, pipeline, action, now);
@@ -1758,13 +1865,17 @@
     if (type === "observed") {
       const step = pipeline.plan.steps.find(entry => action.observationTicket && current(pipeline, entry.id).observationTicket === action.observationTicket);
       need(step?.action === "OBSERVE", "Die Antwortbeobachtung ist veraltet.");
-      const accepted = observeReply(pipeline, step, current(pipeline, step.id), action.observation, action.output, now);
+      const accepted = observeReply(state, pipeline, step, current(pipeline, step.id), action.observation, action.output, now);
       transition(state, pipeline, now);
       return { state, accepted };
     }
     if (type === "reserve") return { state, ...reserve(state, pipeline, action.step, now, action.owner) };
     if (type === "reserveBatch") return { state, drafts: unique(list(action.steps)).map(step => reserve(state, pipeline, step, now)) };
     if (["preview", "update", "rollback"].includes(type)) {
+      if (action.proposal != null) {
+        need(action.origin === "AI" && !pipeline.pending, "Ein neuerer Planvorschlag wartet bereits auf Prüfung.", "CONTROL_REVOKED", "proposal");
+        verifyProposal(state, pipeline, action.proposal, action.revision);
+      }
       const previous = pipeline.history.at(-1);
       need(type !== "rollback" || previous, "Keine frühere Ablaufversion vorhanden.");
       const target = type === "rollback" ? {
@@ -1778,7 +1889,7 @@
       if (type === "preview") return { state, changes };
       if (changes.active.length) {
         need(type === "update" && action.defer === true, "Klär die betroffenen laufenden Vorgänge vor der Änderung.");
-        deferUpdate(pipeline, plan, changes, action.origin);
+        deferUpdate(pipeline, plan, changes, action.origin, action.proposal);
         return { state, changes, pending: true };
       }
       revise(pipeline, plan, changes, type === "rollback");
@@ -1787,7 +1898,10 @@
     }
     if (type === "schedule") return { state, started: schedule(state, pipeline, action, now) };
     if (type === "start") {
-      need((action.source ?? "MANUAL") === "MANUAL", "Ein automatischer Start braucht einen fälligen genehmigten Zeitplan.");
+      need(action.origin !== "AI" && (action.source ?? "MANUAL") === "MANUAL", "Ein automatischer Start braucht einen fälligen genehmigten Zeitplan.");
+      if (state.automation) state.automation.stopped = false;
+      if (pipeline.schedule) pipeline.schedule.enabled = false;
+      pipeline.execution = { stepIds: executionScope(pipeline.plan, action.stepIds), test: action.test === true };
       activate(state, pipeline, now, "MANUAL");
       return { state };
     }
@@ -1797,7 +1911,14 @@
     }
     if (type === "control") {
       const status = action.status;
+      if (action.controlKey != null) {
+        const source = lookup(pipeline.plan.steps, action.sourceStep);
+        need(source && source.agent === action.agent && controlsAllow(state, pipeline, source) &&
+          action.controlKey === controlKey(state, pipeline, source), "Die Ausführungssteuerung wurde inzwischen geändert.", "CONTROL_REVOKED", "control");
+      }
+      need([action.agent, action.group, action.step].filter(key => key != null).length <= 1, "Wähle genau einen Steuerungsbereich.", "CONTROL_SCOPE", "control");
       need(["PAUSED", "READY", "STOPPED"].includes(status), "Ungültiger Betriebszustand.");
+      need(status !== "READY" || !state.automation?.stopped, "Globaler Notstopp; ausdrücklich neu starten.", "GLOBAL_STOPPED", "control");
       if (action.agent) {
         const agent = value(pipeline.agents, action.agent);
         need(agent && lookup(pipeline.plan.agents, action.agent), "Unbekannter Agent.");
@@ -1808,9 +1929,16 @@
         delete agent.pauseReason;
       } else if (action.group) {
         need(pipeline.plan.steps.some(step => ancestry(pipeline.plan, step.group).includes(action.group)), "Unbekannte Gruppe.");
+        put(pipeline.groupControlVersions ??= {}, action.group, after(value(pipeline.groupControlVersions ?? {}, action.group) ?? 0, 1));
         if (status === "READY") delete pipeline.groups[action.group];
         else put(pipeline.groups, action.group, status);
+      } else if (action.step) {
+        need(lookup(pipeline.plan.steps, action.step), "Unbekannter Schritt.", "CONTROL_SCOPE", "step");
+        put(pipeline.stepControlVersions ??= {}, action.step, after(value(pipeline.stepControlVersions ?? {}, action.step) ?? 0, 1));
+        if (status === "READY") delete (pipeline.stepControls ?? {})[action.step];
+        else put(pipeline.stepControls ??= {}, action.step, status);
       } else {
+        pipeline.controlVersion = after(pipeline.controlVersion ?? 0, 1);
         pipeline.status = status;
         if (status === "READY" && !pipeline.timing) {
           pipeline.timing = { activatedAt: now, steps: {} };
@@ -1820,7 +1948,7 @@
       }
       refreshClaims(state, pipeline);
       cancelObservations(pipeline, step => action.agent ? step.agent === action.agent :
-        action.group ? ancestry(pipeline.plan, step.group).includes(action.group) : true);
+        action.group ? ancestry(pipeline.plan, step.group).includes(action.group) : action.step ? step.id === action.step : true);
       refreshTiming(state, pipeline, now);
       return { state };
     }
@@ -1854,7 +1982,8 @@
       if (action.autoPause === true) {
         const agent = value(pipeline.agents, action.agent);
         const step = lookup(pipeline.plan.steps, action.step);
-        need(agent?.status === "READY" && pipeline.status === "READY" && step && !groupPaused(pipeline, step) &&
+        need(agent?.status === "READY" && step && mayAct(state, pipeline, step) &&
+          (action.controlKey == null || action.controlKey === controlKey(state, pipeline, step)) &&
           action.controlVersion === (agent.controlVersion ?? 0), "Der automatische Chatwechsel wurde inzwischen pausiert oder verändert.");
         agent.status = "PAUSED";
         agent.controlVersion = (agent.controlVersion ?? 0) + 1;
@@ -1889,7 +2018,8 @@
     const agent = value(pipeline.agents, step.agent);
     need(run.generation === agent.generation, "Die Chat-Generation ist veraltet.");
     if (type === "begin") {
-      need(run.status === "RESERVED" && run.startedAt == null && run.sentAt == null && reservationRevision(pipeline, step, run) && maySend(pipeline, step) && ownsSend(state, pipeline, step, run),
+      need(action.controlKey == null || action.controlKey === controlKey(state, pipeline, step), "Die Ausführungssteuerung wurde inzwischen geändert.", "CONTROL_REVOKED", "control");
+      need(run.status === "RESERVED" && run.startedAt == null && run.sentAt == null && reservationRevision(pipeline, step, run) && maySend(state, pipeline, step) && ownsSend(state, pipeline, step, run),
         "Diese Reservierung ist nicht zur Zustellung freigegeben.");
       need(currentInputs(state, pipeline, step, run), "Die bestätigte Prompt-Quelle hat sich geändert. Kläre zuerst diesen Entwurf.");
       need(run.observedAt == null || action.observation?.observedAt > run.observedAt,
@@ -1903,6 +2033,7 @@
       });
       need(check.ok, "Modell- und Thinking-Prüfung: " + check.reason);
       run.status = "SUBMITTING";
+      run.sendControlKey = controlKey(state, pipeline, step);
       run.startedAt = now;
       run.selectedAt = action.observation.observedAt;
       run.selected = check.selected;
@@ -1956,6 +2087,11 @@
         if (action.output != null) run.output = outputFor(pipeline, step, action.output);
         settle(run, step, now, "SUCCESS", proof, true);
       }
+      if (run.technical === "DRAFT" && agent.status !== "STOPPED") {
+        if (agent.status !== "PAUSED" || agent.pauseReason) agent.controlVersion = after(agent.controlVersion ?? 0, 1);
+        agent.status = "PAUSED";
+        delete agent.pauseReason;
+      }
       if (["DISCONNECTED", "LOGIN", "LIMIT", "UNSUPPORTED"].includes(run.technical) && agent.status !== "STOPPED") {
         if (agent.status !== "PAUSED" || agent.pauseReason) agent.pauseReason = run.technical;
         agent.status = "PAUSED";
@@ -1984,7 +2120,7 @@
 
   function reserveHandoff(state, pipeline, action, now) {
     const { binding, agent, step, run, reference } = handoffSource(pipeline, action, true);
-    need(!pendingFor(pipeline, step) || pipeline.pending?.active.includes(step.id), "Klär zuerst die vorgemerkte Änderung dieses Schritts.");
+    need(canHandoff(state, pipeline, step), "Der Chatwechsel ist pausiert, gestoppt oder außerhalb der Auswahl.", "CONTROL_REVOKED", "control");
     if (pendingBootstrap(agent)) {
       const previous = agent.bootstrap;
       need(previous.sourceTicket === run.ticket && previous.generation === agent.generation &&
@@ -2011,7 +2147,8 @@
       const { step } = handoffSource(pipeline, { agent: agentId, generation: bootstrap.generation, step: bootstrap.step,
         checkpoint: { step: bootstrap.step, generation: bootstrap.generation, ticket: bootstrap.sourceTicket, reference: bootstrap.checkpoint } }, bootstrap.sourceUnsent === true);
       need(bootstrap.status === "RESERVED" && bootstrap.startedAt == null &&
-        bootstrap.controlVersion === (agent.controlVersion ?? 0) && pipeline.status === "READY" && !groupPaused(pipeline, step) &&
+        bootstrap.controlVersion === (agent.controlVersion ?? 0) && canHandoff(state, pipeline, step) &&
+        (action.controlKey == null || action.controlKey === controlKey(state, pipeline, step)) &&
         (!pendingFor(pipeline, step) || pipeline.pending?.active.includes(step.id)),
         "Diese Chatwechsel-Reservierung ist nicht zur Zustellung freigegeben.");
       const check = Preferences.checkDelivery({ expected: expected(state, pipeline, step), bindingKey: bootstrap.ticket,
@@ -2020,6 +2157,7 @@
       const destination = claimDestination(state, pipeline, agentId, action.observation, chatId);
       if (destination) bootstrap.destination = destination;
       bootstrap.status = "SUBMITTING";
+      bootstrap.sendControlKey = controlKey(state, pipeline, step);
       bootstrap.startedAt = now;
       bootstrap.selected = check.selected;
       bootstrap.selectedAt = action.observation.observedAt;
@@ -2048,7 +2186,8 @@
     const { binding, agent, step, run, reference } = handoffSource(pipeline, action, allowReserved);
     const bootstrap = agent.bootstrap;
     if (action.resume === true) {
-      need(pipeline.status === "READY" && !groupPaused(pipeline, step) &&
+      need(canHandoff(state, pipeline, step) &&
+        (action.controlKey == null || action.controlKey === controlKey(state, pipeline, step)) &&
         action.controlVersion === (agent.controlVersion ?? 0) && bootstrap?.controlVersion === action.controlVersion,
         "Der automatische Chatwechsel wurde inzwischen pausiert oder verändert.");
     }
@@ -2115,5 +2254,5 @@
     return { recovery };
   }
 
-  return Object.freeze({ apply, canCopy, canSendBootstrap, migrate, pauseAll });
+  return Object.freeze({ apply, canCopy, canSendBootstrap, canAct: mayAct, canHandoff, controlKey, migrate, pauseAll });
 });

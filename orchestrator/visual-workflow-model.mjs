@@ -65,6 +65,12 @@ export function groupAncestry(plan, group) {
   return names;
 }
 
+export function executionStepIds(plan, selected) {
+  const ids = new Set(selected);
+  return plan.steps.filter(step => ids.has(step.id) || groupAncestry(plan, step.group).some(group => ids.has(`group:${group}`)))
+    .map(step => step.id);
+}
+
 export function groupMembers(plan, group) {
   return plan.steps.filter(step => groupAncestry(plan, step.group).includes(group));
 }

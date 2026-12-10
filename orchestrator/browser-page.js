@@ -57,15 +57,28 @@
         const target = Binding?.parse(node.href);
         return target && !target.chat && Binding.accepts(job, node.href) && /^(new chat|neuer chat|neue unterhaltung)(?:\s|$)/i.test(text(node));
       });
-      if (link) { records.set(job.ticket, { opened: true }); link.click(); }
+      if (link && await authorized(job, "PREPARE") && matches(job) && Date.now() < deadline && shown(link) &&
+        status() === "LOADING" && !users(page() || document).length) {
+        records.set(job.ticket, { opened: true }); link.click();
+      }
     }
     if (current !== "IDLE") return { status: current === "DRAFT" ? "USER_DRAFT" : current };
     const preparedUrl = canonical(location.href);
-    const guard = () => matches(job) && canonical(location.href) === preparedUrl && Date.now() < deadline;
-    const verified = observed => {
-      if (!guard() || job.kind === "HANDOFF" && users(page() || document).length) return { status: "UI_CHANGED" };
-      if (job.kind === "HANDOFF" && observed.status === "READY") {
-        records.set(job.ticket, { ...records.get(job.ticket), preparedUrl });
+    const turns = users(page() || document), last = turns.at(-1), lastText = text(last);
+    let manualInput = false;
+    const sameTarget = () => matches(job) && canonical(location.href) === preparedUrl;
+    const unchanged = () => {
+      const current = users(page() || document);
+      if (sameTarget() && (current.length > turns.length || current.length === turns.length && text(current.at(-1)) !== lastText)) manualInput = true;
+      return !manualInput && current.length === turns.length && current.at(-1) === last && text(last) === lastText;
+    };
+    const rejected = reason => { unchanged(); return { status: manualInput ? "MANUAL_INPUT" : reason }; };
+    const targetReady = () => sameTarget() && Date.now() < deadline && unchanged();
+    const guard = async () => targetReady() && await authorized(job, "PREPARE") && targetReady();
+    const verified = async observed => {
+      if (!await guard() || job.kind === "HANDOFF" && users(page() || document).length) return rejected("UI_CHANGED");
+      if (observed.status === "READY") {
+        records.set(job.ticket, { ...records.get(job.ticket), preparedUrl, unchanged });
       }
       return { ...observed, observedAt: Date.now() };
     };
@@ -73,11 +86,12 @@
       const observed = await globalThis.YOLOOrchestratorPicker.configure({ conversationUrl: location.href, ...expected, guard });
       return verified(observed);
     } catch (error) {
-      if (error.message !== "PREFERRED_UNAVAILABLE" || !expected?.fallback) return { status: error.message };
+      const failure = rejected(error.message);
+      if (failure.status === "MANUAL_INPUT" || error.message !== "PREFERRED_UNAVAILABLE" || !expected?.fallback) return failure;
       try {
         const observed = await globalThis.YOLOOrchestratorPicker.configure({ conversationUrl: location.href, ...expected.fallback, guard });
         return verified({ ...observed, preferredUnavailable: true });
-      } catch (fallback) { return { status: fallback.message }; }
+      } catch (fallback) { return rejected(fallback.message); }
     }
   }
 
@@ -94,8 +108,9 @@
     return unique.length === 1 ? unique[0] : null;
   }
 
-  async function authorized(job) {
-    try { return (await chrome.runtime.sendMessage({ type: "studio/authorize", ticket: job.ticket, url: job.url }))?.allowed === true; }
+  async function authorized(job, operation = "SEND") {
+    try { return (await chrome.runtime.sendMessage({ type: "studio/authorize", ticket: job.ticket, url: job.url,
+      operation, controlKey: job.controlKey }))?.allowed === true; }
     catch { return false; }
   }
 
@@ -103,7 +118,7 @@
     const existing = records.get(job.ticket);
     if (existing?.attempted) return { outcome: receipt(job) ? "SENT" : "UNKNOWN", proof: "Bereits begonnene Zustellung wird nicht wiederholt." };
     let attempted = false, wrote = false;
-    const targetReady = () => matches(job) && (job.kind !== "HANDOFF" ||
+    const targetReady = () => matches(job) && (!existing?.unchanged || existing.unchanged()) && (job.kind !== "HANDOFF" ||
       existing?.preparedUrl === canonical(location.href) && users(page() || document).length === 0);
     const interrupted = proof => ({ outcome: matches(job) && receipt(job) ? "SENT" : "UNKNOWN", proof });
     try {
@@ -144,6 +159,13 @@
     } catch (error) { return { outcome: attempted || wrote ? "UNKNOWN" : "NOT_SENT", proof: String(error.message).slice(0, 512) }; }
   }
 
+  async function reload(job) {
+    const ready = () => matches(job) && ["IDLE", "INTERRUPTED"].includes(status()) && document.readyState === "complete";
+    if (!ready() || !await authorized(job, "RELOAD") || !ready()) return false;
+    location.reload();
+    return true;
+  }
+
   function observe(job) {
     const observedAt = Date.now();
     if (!matches(job)) return { status: "UNSUPPORTED", observedAt, delivered: false };
@@ -153,7 +175,7 @@
     if (!user || ["LOGIN", "LIMIT", "CONTEXT", "DISCONNECTED", "DRAFT", "LOADING", "UNSUPPORTED"].includes(current)) return baseObservation;
     const root = page();
     if (users(root).some(node => node !== user && (user.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))) {
-      return { ...baseObservation, status: "INTERRUPTED" };
+      return { ...baseObservation, status: "INTERRUPTED", reasonCode: "MANUAL_INPUT" };
     }
     const candidates = all(root, adapter.assistantSelectors.join(",")).filter(node => !user.contains(node) && (user.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
     const answer = candidates.at(-1);
@@ -209,5 +231,5 @@
     notify();
   }
 
-  globalThis.YOLOStudioPage = Object.freeze({ prepare, send, observe: job => { watch(job); return observe(job); } });
+  globalThis.YOLOStudioPage = Object.freeze({ prepare, send, reload, observe: job => { watch(job); return observe(job); } });
 })();

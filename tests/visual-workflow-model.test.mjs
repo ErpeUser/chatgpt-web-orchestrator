@@ -255,3 +255,13 @@ test("existing graph copies and editor changes round-trip group timing and sched
   assert.deepEqual(removed.groupTriggers[work.group].needs, []);
   assert.equal(Core.apply(undefined, { type: "pipeline/validate", plan: removed }).issues.some(issue => issue.severity === "ERROR"), false);
 });
+
+
+test("editor execution selection expands nested groups and keeps independent selections exact", async () => {
+  const { executionStepIds } = await import("../orchestrator/visual-workflow-model.mjs");
+  assert.equal(typeof executionStepIds, "function");
+  const grouped = { ...plan, groupParents: { review: "outer" } };
+  assert.deepEqual(executionStepIds(grouped, ["group:outer", "review"]), ["research", "review"]);
+  assert.deepEqual(executionStepIds(grouped, ["publish", "research"]), ["research", "publish"]);
+  assert.deepEqual(executionStepIds(grouped, ["group:missing"]), []);
+});

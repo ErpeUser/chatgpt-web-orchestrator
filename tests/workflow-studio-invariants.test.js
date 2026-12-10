@@ -835,3 +835,36 @@ test("rejected observation approval follows the existing failure edge without a 
   assert.equal(restored.agents.producer.used, 0);
   assert.equal(restored.observedCount, 1);
 });
+
+
+test("manual copy authority cannot survive a pause and resume of an armed draft", () => {
+  const Pipeline = require("../orchestrator/pipeline.js");
+  const h = harness([{ id: "work", agent: "producer", prompt: "Draft" }]);
+  const { ticket } = h.reserve("work");
+  h.action("begin", { ticket, observation: { status: "READY", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard" } });
+  const allowed = () => { const { state } = h.view(), pipeline = state.pipelines[0];
+    return Pipeline.canCopy(state, pipeline, pipeline.plan.steps[0], pipeline.runs.work); };
+  assert.equal(allowed(), true);
+  h.action("control", { step: "work", status: "PAUSED" });
+  h.action("control", { step: "work", status: "READY" });
+  assert.equal(allowed(), false);
+  assert.equal(h.view().steps[0].status, "SUBMITTING", "an exposed draft retains its uncertain ownership");
+  h.action("delivery", { ticket, outcome: "SENT", proof: "User already sent the draft" });
+  h.finish(ticket);
+  assert.equal(h.view().steps[0].status, "SUCCESS");
+});
+
+test("a deferred AI proposal cannot apply after its original control authority is revoked", () => {
+  const h = harness([{ id: "work", agent: "producer", prompt: "Original instructions" }]);
+  const ticket = h.send("work"), before = h.view();
+  const proposal = { ticket, step: "work", controlKey: before.state.pipelines[0].runs.work.proposalControlKey };
+  const plan = structuredClone(before.config); plan.steps[0].prompt = "Old AI replacement";
+  assert.equal(h.action("update", { plan, revision: before.revision, origin: "AI", proposal, defer: true }).pending, true);
+  for (const status of ["PAUSED", "READY"]) h.action("control", { status });
+  const { backup } = h.action("export");
+  const recovered = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 1000 });
+  assert.equal(recovered.state.pipelines[0].pending.issueCode, "CONTROL_REVOKED");
+  h.finish(ticket);
+  assert.equal(h.view().config.steps[0].prompt, "Original instructions");
+  assert.equal(h.view().pending.issueCode, "CONTROL_REVOKED");
+});

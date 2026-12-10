@@ -461,3 +461,240 @@ test("runner includes configured group result routes in the existing result cont
   assert.equal(h.sent.length, 1);
   assert.match(h.sent[0].text, /approved-route/);
 });
+
+
+test("selected steps remain the only execution scope across ticks and runner restart", async () => {
+  const h = fixture([
+    { id: "first", agent: "a", prompt: "First" },
+    { id: "second", agent: "b", prompt: "Second" },
+    { id: "third", agent: "c", prompt: "Third", execution: "MANUAL" }
+  ]);
+  await h.runner.start("live", { stepIds: ["first", "third"], test: true });
+  await h.runner.tick();
+  assert.deepEqual(h.sent.map(job => job.step), ["first", "third"]);
+  h.sent.forEach(job => h.reply(job));
+  await h.create().tick();
+  assert.deepEqual(h.sent.map(job => job.step), ["first", "third"]);
+  const view = await h.store.run({ type: "pipeline/view", pipelineId: "live" });
+  assert.equal(view.steps.find(row => row.id === "second").reasonCode, "OUTSIDE_SCOPE");
+  assert.deepEqual(view.execution.stepIds, ["first", "third"]);
+  assert.equal(view.execution.test, true);
+});
+
+
+test("selected rerun preserves unrelated completion and live claims with a fresh cycle", async () => {
+  const h = fixture([
+    { id: "first", agent: "a", prompt: "First" },
+    { id: "working", agent: "b", prompt: "Long work" },
+    { id: "complete", agent: "c", prompt: "Independent" }
+  ]);
+  await h.runner.start("live"); await h.runner.tick();
+  h.reply(h.sent[0]); h.reply(h.sent[2]); await h.runner.tick();
+  const before = h.state().pipelines[0];
+  await h.runner.start("live", { stepIds: ["first"] }); await h.runner.tick();
+  assert.deepEqual(h.sent.map(job => job.step), ["first", "working", "complete", "first"]);
+  const after = h.state().pipelines[0];
+  assert.notEqual(after.runs.first.ticket, before.runs.first.ticket);
+  assert.notEqual(after.runs.first.scope, before.runs.first.scope);
+  assert.deepEqual(after.runs.complete, before.runs.complete);
+  assert.equal(after.runs.working.ticket, before.runs.working.ticket);
+  assert.equal(after.runs.working.status, "WORKING");
+  assert.equal(after.agents.a.used, 2);
+  assert.equal(after.agents.b.used, 1);
+  assert.equal(after.agents.c.used, 1);
+  await assert.rejects(h.store.run({ type: "pipeline/result", pipelineId: "live", ticket: before.runs.first.ticket,
+    outcome: "SUCCESS", proof: "old completion", confirmed: true }), /veraltet/);
+  h.reply(h.sent[1], { text: "Unrelated work finished" });
+  await h.create().tick();
+  const settled = h.state().pipelines[0];
+  assert.equal(settled.runs.working.status, "SUCCESS");
+  assert.equal(settled.runs.working.ticket, before.runs.working.ticket);
+  assert.equal(settled.runs.working.output.text, "Unrelated work finished");
+  assert.equal(h.sent.length, 4, "reconciliation does not authorize an out-of-scope send");
+  assert.equal(settled.agents.b.used, 1);
+});
+
+test("a selected dependent waits visibly and narrowed loading reservations stay unsent", async () => {
+  const waiting = fixture([
+    { id: "first", agent: "a", prompt: "Prerequisite" },
+    { id: "after", agent: "b", prompt: "Selected", needs: [{ step: "first" }] }
+  ]);
+  await waiting.runner.start("live", { onlyStep: "after" }); await waiting.runner.tick();
+  assert.deepEqual(waiting.sent, []);
+  const view = await waiting.store.run({ type: "pipeline/view", pipelineId: "live" });
+  assert.equal(view.steps.find(row => row.id === "after").dependencies[0].status, "WAITING");
+  assert.match(view.steps.find(row => row.id === "after").reason, /vorherige Ergebnisse/);
+  const loading = fixture([
+    { id: "first", agent: "a", prompt: "First" }, { id: "second", agent: "b", prompt: "Second" }
+  ]);
+  loading.prepare({ status: "LOADING" });
+  await loading.runner.start("live"); await loading.runner.tick();
+  const firstTicket = loading.state().pipelines[0].runs.first.ticket;
+  await loading.runner.pause("live"); loading.prepare(null);
+  await loading.runner.start("live", { onlyStep: "first" }); await loading.create().tick();
+  assert.deepEqual(loading.sent.map(job => job.step), ["first"]);
+  assert.equal(loading.state().pipelines[0].runs.first.ticket, firstTicket);
+  assert.equal(loading.state().pipelines[0].agents.a.used, 1);
+  assert.equal(loading.state().pipelines[0].runs.second.suspended, true);
+});
+
+
+test("selected nested group reruns its configured rounds without replaying independent work", async () => {
+  const h = fixture([
+    { id: "first", agent: "a", prompt: "First", group: "inner" },
+    { id: "second", agent: "b", prompt: "Second", group: "inner", needs: [{ step: "first" }] },
+    { id: "outside", agent: "c", prompt: "Independent" }
+  ], { groupParents: { inner: "outer" }, groupRepeats: { outer: 2 } });
+  await h.runner.start("live");
+  for (let i = 0; i < 6; i++) { await h.runner.tick(); h.sent.forEach(job => h.reply(job)); }
+  assert.equal(h.sent.filter(job => job.step === "first").length, 2);
+  const before = h.state().pipelines[0];
+  await h.runner.start("live", { stepIds: ["first", "second"] });
+  for (let i = 0; i < 6; i++) { await h.runner.tick(); h.sent.forEach(job => h.reply(job)); }
+  assert.equal(h.sent.filter(job => job.step === "first").length, 4);
+  assert.equal(h.sent.filter(job => job.step === "second").length, 4);
+  assert.equal(h.sent.filter(job => job.step === "outside").length, 1);
+  const after = h.state().pipelines[0];
+  assert.deepEqual(after.runs.outside, before.runs.outside);
+  assert.equal(after.cycles.outer, 4);
+  const { backup } = await h.store.run({ type: "pipeline/export", pipelineId: "live" });
+  const restored = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: h.now() }).state;
+  assert.equal(restored.pipelines[0].cycles.outer, 4);
+  assert.deepEqual(restored.pipelines[0].execution.stepIds, ["first", "second"]);
+});
+
+
+test("durable global stop spans workflows, stale runtime and automatic schedule claims", async () => {
+  const h = fixture([{ id: "first", agent: "a", prompt: "First" }], { schedule: { startAt: 100000, intervalMs: 1000 } }, 100000);
+  await h.store.run({ type: "pipeline/add", confirmed: true, plan: { id: "other",
+    schedule: { startAt: 100000, intervalMs: 1000 },
+    agents: [{ id: "other", url: "https://chatgpt.com/c/other" }], steps: [{ id: "task", agent: "other", prompt: "Other" }] } });
+  await h.runner.start("live", { scheduled: true }); await h.runner.start("other", { scheduled: true });
+  const stale = structuredClone(h.saved);
+  await h.runner.stopAll();
+  Object.assign(h.saved, stale);
+  await h.create().tick();
+  assert.deepEqual(h.sent, []);
+  for (const id of ["live", "other"]) {
+    const claim = await h.store.run({ type: "pipeline/schedule", pipelineId: id, confirmed: true });
+    assert.equal(claim.started, false);
+    assert.equal(claim.state.pipelines.find(p => p.plan.id === id).schedule.enabled, false);
+  }
+  await h.create().start("live"); await h.create().tick();
+  assert.deepEqual(h.sent.map(job => job.pipelineId), ["live"]);
+  assert.equal(h.state().pipelines.find(p => p.plan.id === "other").status, "STOPPED");
+});
+
+
+test("step pause suspends only that reservation and a current resume reacquires it once", async () => {
+  const h = fixture([{ id: "first", agent: "a", prompt: "First" }, { id: "second", agent: "b", prompt: "Second" }]);
+  h.prepare({ status: "LOADING" });
+  await h.runner.start("live"); await h.runner.tick();
+  const firstTicket = h.state().pipelines[0].runs.first.ticket;
+  await h.store.run({ type: "pipeline/control", pipelineId: "live", step: "first", status: "PAUSED", confirmed: true });
+  const view = await h.store.run({ type: "pipeline/view", pipelineId: "live" });
+  assert.equal(view.state.pipelines[0].status, "READY");
+  assert.equal(view.steps[0].reasonCode, "STEP_PAUSED");
+  h.prepare(null); await h.create().tick();
+  assert.deepEqual(h.sent.map(job => job.step), ["second"]);
+  await h.store.run({ type: "pipeline/control", pipelineId: "live", step: "first", status: "READY", confirmed: true });
+  await h.create().tick();
+  assert.equal(h.sent[1].ticket, firstTicket);
+  assert.equal(h.state().pipelines[0].agents.a.used, 1);
+});
+
+test("paused HUNG observation reconciles its receipt without reloading or handing off", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Task" }], { reference: "checkpoint" });
+  await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
+  const job = h.sent[0];
+  await h.runner.pause("live"); h.advance(61000);
+  h.observations.set(job.ticket, { status: "HUNG", delivered: true, observedAt: h.now(), quietSince: 100000,
+    hydrated: true, composerEmpty: true, generating: false });
+  await h.create().tick();
+  assert.deepEqual(h.reloaded, []);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().pipelines[0].runs.task.technical, "HUNG");
+});
+
+
+test("a recovered supervisor proposal retains its original revision and cannot overwrite a newer user plan", async () => {
+  const h = fixture([{ id: "plan", agent: "a", prompt: "Plan" },
+    { id: "work", agent: "b", prompt: "Work", execution: "MANUAL", needs: [{ step: "plan" }] }], { reference: "old strategy" });
+  const original = h.state().pipelines[0].plan;
+  await h.runner.start("live", { supervisors: ["a"] }); await h.runner.tick();
+  const job = h.sent[0];
+  await h.store.run({ type: "pipeline/update", pipelineId: "live", revision: 1,
+    plan: { ...original, reference: "new user strategy" }, defer: true, confirmed: true });
+  h.observations.set(job.ticket, { status: "ANSWERED", delivered: true, observedAt: h.now(),
+    text: `[STUDIO_RESULT]${JSON.stringify({ ticket: job.ticket, status: "SUCCESS", plan: original })}[/STUDIO_RESULT]` });
+  await h.create().tick();
+  assert.equal(h.state().pipelines[0].plan.reference, "new user strategy");
+  assert.equal(h.state().pipelines[0].revision, 2);
+  assert.equal(h.saved.pipelines.live.issueCode, "STALE_REVISION");
+});
+
+test("supervisor proposal cannot outlive a pause and resume even with an unchanged plan revision", async () => {
+  const h = fixture([{ id: "plan", agent: "a", prompt: "Plan" }]);
+  await h.runner.start("live", { supervisors: ["a"] }); await h.runner.tick();
+  const job = h.sent[0];
+  for (const status of ["PAUSED", "READY"]) await h.store.run({ type: "pipeline/control", pipelineId: "live", status, confirmed: true });
+  const proposed = { ...h.state().pipelines[0].plan, name: "Stale decision" };
+  h.observations.set(job.ticket, { status: "ANSWERED", delivered: true, observedAt: h.now(),
+    text: `[STUDIO_RESULT]${JSON.stringify({ ticket: job.ticket, status: "SUCCESS", plan: proposed })}[/STUDIO_RESULT]` });
+  await h.create().tick();
+  assert.equal(h.state().pipelines[0].revision, 1);
+  assert.equal(h.saved.pipelines.live.issueCode, "CONTROL_REVOKED");
+});
+
+test("a current supervisor proposal is accepted only within its existing authority ceiling", async () => {
+  for (const widen of [false, true]) {
+    const h = fixture([{ id: "plan", agent: "a", prompt: "Plan" }]);
+    await h.runner.start("live", { supervisors: ["a"] }); await h.runner.tick();
+    const job = h.sent[0], proposed = { ...h.state().pipelines[0].plan, name: "Approved proposal" };
+    if (widen) proposed.agents[0].budget += 1;
+    h.observations.set(job.ticket, { status: "ANSWERED", delivered: true, observedAt: h.now(),
+      text: `[STUDIO_RESULT]${JSON.stringify({ ticket: job.ticket, status: "SUCCESS", plan: proposed })}[/STUDIO_RESULT]` });
+    await h.create().tick();
+    assert.equal(h.state().pipelines[0].revision, widen ? 1 : 2);
+    if (widen) assert.match(h.saved.pipelines.live.issue, /erweitern/);
+    else assert.equal(h.state().pipelines[0].plan.name, "Approved proposal");
+  }
+});
+
+
+test("a manual draft pauses an unsent job until the user explicitly resumes that chat", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Task" }]);
+  h.prepare({ status: "USER_DRAFT" });
+  await h.runner.start("live"); await h.runner.tick();
+  const ticket = h.state().pipelines[0].runs.task.ticket;
+  assert.equal(h.state().pipelines[0].agents.a.status, "PAUSED");
+  h.prepare(null); await h.create().tick();
+  assert.equal(h.sent.length, 0);
+  await h.store.run({ type: "pipeline/control", pipelineId: "live", agent: "a", status: "READY", confirmed: true });
+  await h.create().tick();
+  assert.equal(h.sent[0].ticket, ticket);
+  assert.equal(h.state().pipelines[0].agents.a.used, 1);
+});
+
+
+test("stopped handoff reconciles its dispatched bootstrap without binding or sending a continuation", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Task" }], { reference: "checkpoint" });
+  await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
+  const source = h.sent[0];
+  h.observations.set(source.ticket, { status: "CONTEXT", delivered: true, observedAt: h.now(), proof: source.url });
+  h.fail("Native channel closed after dispatch"); await h.runner.tick();
+  assert.equal(h.sent[1].kind, "HANDOFF");
+  assert.equal(h.state().pipelines[0].agents.a.bootstrap.status, "UNKNOWN");
+  await h.runner.stopAll(); h.fail(null);
+  const recovered = h.create(); await recovered.tick();
+  const stopped = h.state().pipelines[0];
+  assert.equal(stopped.agents.a.bootstrap.status, "SENT", "only the existing receipt is reconciled");
+  assert.equal(stopped.agents.a.generation, 1);
+  assert.equal(stopped.plan.agents[0].url, source.url);
+  assert.equal(stopped.status, "STOPPED");
+  assert.equal(h.sent.length, 2);
+  await recovered.start("live", { autoHandoff: true }); await recovered.tick();
+  assert.equal(h.state().pipelines[0].agents.a.generation, 2);
+  assert.equal(h.sent.length, 3, "the explicit restart authorizes one continuation after binding");
+  assert.equal(h.state().pipelines[0].agents.a.used, 3);
+});

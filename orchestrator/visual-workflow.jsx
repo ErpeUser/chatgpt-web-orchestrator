@@ -5,7 +5,7 @@ import { Background, Controls, Handle, MarkerType, Position, ReactFlow, useUpdat
 import "@xyflow/react/dist/style.css";
 import "./visual-workflow.css";
 import {
-  applyNodeMoves, changeConnection, copyGroup, countAgents, displayStatus, groupAncestry, groupMembers, identifier,
+  applyNodeMoves, changeConnection, copyGroup, countAgents, displayStatus, executionStepIds, groupAncestry, groupMembers, identifier,
   insertOnConnection, moveToGroup, nodeSize, nullableNumber, observationFreshness, placeSteps, removeSteps, stepName, updateStep
 } from "./visual-workflow-model.mjs";
 import { PromptSources } from "./visual-workflow-sources.jsx";
@@ -469,6 +469,7 @@ function GraphStudio({ model, actions }) {
   const dirty = Boolean(draft) && !same(draft, config);
   const step = plan.steps.find(entry => entry.id === selected.at(-1));
   const selectedIds = selected.filter(id => plan.steps.some(entry => entry.id === id));
+  const executionIds = executionStepIds(plan, selected);
   const group = selected.at(-1)?.startsWith("group:") ? selected.at(-1).slice(6) : null;
   const runtimeStep = rows.find(row => row.id === step?.id);
   const currentAgentId = plan.agents.some(agent => agent.id === agentId) ? agentId : plan.agents[0]?.id ?? "";
@@ -499,6 +500,7 @@ function GraphStudio({ model, actions }) {
       setEdgeId(null);
     }
   }, [model.selected]);
+  useEffect(() => { actions.selection?.(executionIds, dirty); }, [config.id, selected, dirty, config.steps]);
   useEffect(() => {
     const changedAt = Date.now();
     setNow(changedAt);
@@ -735,11 +737,17 @@ function GraphStudio({ model, actions }) {
         <option value="dependency">Ausführung</option><option value="prompt">Prompt</option>
       </select></label>
     </div>
-    {selectedIds.length > 1 && <div className="studio-selection" role="status">
-      <span>{selectedIds.length} Schritte ausgewählt</span>
-      <button className="button" onClick={() => showDialog("group")}>Gruppieren</button>
-      <button className="button" onClick={() => duplicate(selectedIds)}>Kopieren</button>
-      <button className="button" onClick={deleteSelection}>Entfernen</button>
+    {executionIds.length > 0 && <div className="studio-selection" role="status">
+      <span>{executionIds.length} Schritte ausgewählt</span>
+      {actions.runSteps && <>
+        <button className="button" disabled={dirty || saving || !!pending} onClick={() => actions.runSteps(executionIds)}>Auswahl ausführen</button>
+        <button className="button" disabled={dirty || saving || !!pending} onClick={() => actions.runSteps(executionIds, { test: true })}>Auswahl testen</button>
+      </>}
+      {selectedIds.length > 1 && <>
+        <button className="button" onClick={() => showDialog("group")}>Gruppieren</button>
+        <button className="button" onClick={() => duplicate(selectedIds)}>Kopieren</button>
+        <button className="button" onClick={deleteSelection}>Entfernen</button>
+      </>}
     </div>}
     {(message || pending) && <div className="studio-notice" role="status">
       <span>{message || pending.issue || "Planänderung für einen sicheren Übergang vorgemerkt."}</span>
@@ -825,7 +833,13 @@ function GraphStudio({ model, actions }) {
           const name = menu.id.slice(6);
           duplicate([], name); setMenu(null);
         }}>Gruppe duplizieren</button>
-        {actions.control && <button role="menuitem" className="button" disabled={!config.steps.some(entry => groupAncestry(config, entry.group).includes(menu.id.slice(6)))} onClick={() => { actions.control("PAUSED", { group: menu.id.slice(6) }); setMenu(null); }}>Gruppe pausieren</button>}
+        {actions.runSteps && <button role="menuitem" className="button" disabled={dirty || saving || !!pending} onClick={() => {
+          actions.runSteps(executionStepIds(config, [menu.id])); setMenu(null);
+        }}>Gruppe ausführen</button>}
+        {actions.control && <>
+          <button role="menuitem" className="button" onClick={() => { actions.control("PAUSED", { group: menu.id.slice(6) }); setMenu(null); }}>Gruppe pausieren</button>
+          <button role="menuitem" className="button" onClick={() => { actions.control("READY", { group: menu.id.slice(6) }); setMenu(null); }}>Gruppe fortsetzen</button>
+        </>}
       </> : <>
         <button role="menuitem" className="button" onClick={() => focusInspector("prompt")}>Prompt bearbeiten</button>
         <button role="menuitem" className="button" onClick={() => focusInspector("agent")}>Agent austauschen</button>
@@ -834,7 +848,11 @@ function GraphStudio({ model, actions }) {
         <button role="menuitem" className="button" onClick={() => { showDialog("connect"); setMenu(null); }}>Verbinden / Ergebnis übernehmen</button>
         <button role="menuitem" className="button" onClick={() => { showDialog("group"); setMenu(null); }}>Gruppieren</button>
         <button role="menuitem" className="button" onClick={() => { duplicate(selectedIds); setMenu(null); }}>Schritt kopieren</button>
-        {actions.runStep && <button role="menuitem" className="button" disabled={dirty || !["READY", "RESERVED"].includes(runtimeStep?.status)} onClick={() => { actions.runStep(step.id); setMenu(null); }}>Schritt ausführen</button>}
+        {actions.runStep && <button role="menuitem" className="button" disabled={dirty || saving || !!pending || !runtimeStep} onClick={() => { actions.runStep(step.id); setMenu(null); }}>Schritt ausführen</button>}
+        {actions.control && <>
+          <button role="menuitem" className="button" disabled={!runtimeStep} onClick={() => { actions.control("PAUSED", { step: step.id }); setMenu(null); }}>Schritt pausieren</button>
+          <button role="menuitem" className="button" disabled={!runtimeStep} onClick={() => { actions.control("READY", { step: step.id }); setMenu(null); }}>Schritt fortsetzen</button>
+        </>}
         {actions.result && <button role="menuitem" className="button" disabled={!runtimeStep} onClick={() => { actions.result(step.id); setMenu(null); }}>Ergebnis bestätigen</button>}
         <button role="menuitem" className="button" onClick={() => { actions.pause(step?.agent); setMenu(null); }} disabled={!runtimeStep}>Agent pausieren</button>
         {localChatLink(plan, step) && <a role="menuitem" href={localChatLink(plan, step)} target="_blank" rel="noopener noreferrer">Chat öffnen ↗</a>}
