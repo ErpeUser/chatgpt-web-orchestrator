@@ -150,3 +150,314 @@ test("simulated days of bounded retries and restarts keep compact outcomes and n
   assert.ok(now > 12 * 24 * 60 * 60 * 1000);
   assert.deepEqual(run("view", { now }).ready, []);
 });
+
+
+test("validation accepts planned NEW chats without creating identity or mutating saved state", () => {
+  const config = plan();
+  config.agents[0].target = { kind: "NEW" };
+  config.agents[1].target = { kind: "NEW", projectName: "Planned project" };
+  const saved = runner().snapshot();
+  const original = structuredClone(saved);
+  const input = structuredClone(config);
+  const checked = Core.apply(saved, { type: "pipeline/validate", plan: config, now: 1000 });
+  assert.deepEqual(checked.state, original);
+  assert.deepEqual(saved, original);
+  assert.deepEqual(config, input);
+  assert.equal(checked.issues.some(issue => issue.severity === "ERROR"), false);
+  assert.equal(checked.issues.filter(issue => issue.code === "CHAT_CREATION_PENDING").length, 2);
+  const added = Core.apply(undefined, { type: "pipeline/add", plan: config, confirmed: true, now: 1000 }).state;
+  for (const agent of added.pipelines[0].plan.agents.slice(0, 2)) {
+    assert.equal(agent.target.kind, "NEW");
+    assert.equal(agent.url, undefined);
+    assert.equal(agent.chatId, undefined);
+    assert.equal(agent.binding?.url, undefined);
+  }
+});
+
+test("legacy URL bindings migrate at load, add, preview, update and restore through the same normalization", () => {
+  const config = plan();
+  const h = runner(config);
+  const normalized = h.run("view").config;
+  assert.deepEqual(normalized.agents[0].target, { kind: "EXISTING", url: config.agents[0].url });
+  assert.deepEqual(normalized.agents[0].binding, { url: config.agents[0].url });
+  assert.equal(normalized.agents[0].chatId, "author");
+  assert.equal(normalized.steps[0].action, "SEND");
+  const legacy = h.snapshot();
+  for (const agent of legacy.pipelines[0].plan.agents) { delete agent.target; delete agent.binding; }
+  const loaded = Core.apply(legacy, { type: "read" }).state.pipelines[0].plan;
+  assert.deepEqual(loaded, normalized);
+  assert.deepEqual(h.run("preview", { revision: 1, plan: config }).changes.agents, []);
+  h.run("update", { revision: 1, plan: config, confirmed: true });
+  const backup = h.run("export").backup;
+  const restored = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }).state;
+  assert.deepEqual(restored.pipelines[0].plan, normalized);
+});
+
+test("structural validation returns useful error paths for targets, dependencies, groups and delegates", () => {
+  for (const [change, code, path] of [
+    [config => { config.agents[0].target = { kind: "EXISTING" }; }, "INVALID_TARGET", "agents[0].target.url"],
+    [config => { config.agents[0].target = { kind: "EXISTING", url: "https://example.com/c/private" }; }, "INVALID_TARGET", "agents[0].target.url"],
+    [config => { config.steps[0].needs = [{ step: "missing" }]; }, "UNKNOWN_DEPENDENCY", "steps[0].needs"],
+    [config => { config.groupParents = { research: "outer", outer: "research" }; }, "GROUP_CYCLE", "groupParents"],
+    [config => { config.preferences = { approval: { mode: "DELEGATE" } }; }, "MISSING_DELEGATE", "steps[0].preferences.approval.agentId"],
+    [config => { config.agents[0].target = { kind: "NEW", projectUrl: "https://chatgpt.com/g/g-p-demo/project", projectName: "Another project" }; }, "CONFLICTING_PROJECT", "agents[0].target"],
+    [config => { config.groupPreferences = JSON.parse('{"__proto__":{"autoHandoff":true}}'); }, "INVALID_PLAN", "groupPreferences"]
+  ]) {
+    const config = plan();
+    change(config);
+    const before = structuredClone(config);
+    const result = Core.apply(undefined, { type: "pipeline/validate", plan: config, now: 1000 });
+    assert.ok(result.issues.some(issue => issue.severity === "ERROR" && issue.code === code && issue.path === path), JSON.stringify(result.issues));
+    assert.ok(result.issues.every(issue => typeof issue.message === "string" && issue.message.length));
+    assert.deepEqual(config, before);
+    assert.deepEqual(result.state, { projects: [] });
+    assert.throws(() => Core.apply(undefined, { type: "pipeline/add", plan: config, confirmed: true, now: 1000 }));
+  }
+  assert.equal({}.autoHandoff, undefined);
+});
+
+test("OBSERVE can select the current or next completed answer while SEND still requires a source", () => {
+  const config = plan();
+  delete config.steps[0].prompt;
+  config.steps[0].action = "OBSERVE";
+  let result = Core.apply(undefined, { type: "pipeline/validate", plan: config, now: 1000 });
+  assert.equal(result.issues.some(issue => issue.severity === "ERROR"), false);
+  let saved = Core.apply(undefined, { type: "pipeline/add", plan: config, confirmed: true, now: 1000 }).state;
+  assert.equal(saved.pipelines[0].plan.steps[0].observeWhen, "NEXT_COMPLETED");
+  config.steps[0].observeWhen = "CURRENT_COMPLETED";
+  saved = Core.apply(undefined, { type: "pipeline/add", plan: config, confirmed: true, now: 1000 }).state;
+  assert.equal(saved.pipelines[0].plan.steps[0].observeWhen, "CURRENT_COMPLETED");
+  config.steps[0].action = "SEND";
+  delete config.steps[0].observeWhen;
+  result = Core.apply(undefined, { type: "pipeline/validate", plan: config, now: 1000 });
+  assert.ok(result.issues.some(issue => issue.severity === "ERROR" && issue.code === "MISSING_SOURCE"));
+});
+
+test("one effective settings projection includes globals, nested groups, agent, step and nested locks", () => {
+  const config = plan();
+  config.preferences = { execution: "MANUAL", approval: { mode: "DELEGATE", agentId: "verify", includeVisibleThinking: true }, recovery: { reload: true, maxReloads: 5 } };
+  config.groupParents = { research: "outer" };
+  config.groupPreferences = { outer: { delayMs: 200, recovery: { maxReloads: 3 } }, research: { execution: "AUTO", delayMs: 100 } };
+  config.agents[0].preferences = { autoHandoff: false, approval: { includeVisibleThinking: false } };
+  config.steps[0].preferences = { delayMs: 0, recovery: { maxReloads: 0 } };
+  config.lockedPreferences = { approval: { includeVisibleThinking: false }, recovery: { reload: false } };
+  const h = runner(config);
+  h.run("preferences", { confirmed: true, preferences: { autoHandoff: true, resumeOnRestart: true }, lockedPreferences: { approval: { mode: "MANUAL" }, recovery: { maxReloads: 0 } } });
+  const row = h.run("view").steps[0];
+  assert.equal(row.execution, "AUTO");
+  assert.equal(row.expected.execution, row.execution);
+  assert.equal(row.expected.delayMs, 0);
+  assert.equal(row.expected.autoHandoff, false);
+  assert.equal(row.expected.resumeOnRestart, true);
+  assert.deepEqual(row.expected.recovery, { reload: false, maxReloads: 0 });
+  assert.deepEqual(row.expected.approval, { mode: "MANUAL", agentId: "verify", includeVisibleThinking: false });
+});
+
+
+test("workflow and global ceilings combine restrictively while AI changes cannot grant new automation or NEW destinations", () => {
+  const config = plan();
+  config.preferences = { autoHandoff: true, resumeOnRestart: true, recovery: { reload: true, maxReloads: 8 }, approval: { mode: "ALLOW", includeVisibleThinking: true } };
+  config.lockedPreferences = { autoHandoff: false, recovery: { maxReloads: 1 }, approval: { mode: "MANUAL" } };
+  const h = runner(config);
+  h.run("preferences", { confirmed: true, lockedPreferences: { autoHandoff: true, recovery: { maxReloads: 5 }, approval: { mode: "ALLOW" } } });
+  const effective = h.run("view").steps[0].expected;
+  assert.equal(effective.autoHandoff, false);
+  assert.equal(effective.recovery.maxReloads, 1);
+  assert.equal(effective.approval.mode, "MANUAL");
+  for (const settings of [
+    { autoHandoff: true }, { resumeOnRestart: true }, { approval: { mode: "ALLOW" } },
+    { approval: { mode: "DENY" } }, { approval: { mode: "DELEGATE", agentId: "verify" } },
+    { approval: { includeVisibleThinking: true } }, { recovery: { reload: true, maxReloads: 1 } }
+  ]) {
+    const guarded = runner();
+    const proposal = guarded.run("view").config;
+    proposal.steps[0].preferences = settings;
+    assert.throws(() => guarded.run("update", { confirmed: true, revision: 1, origin: "AI", plan: proposal }), /Berechtigung|Ausführungsrahmen/);
+    assert.equal(guarded.run("view").revision, 1);
+  }
+  const planned = plan();
+  planned.agents[0].target = { kind: "NEW", projectName: "Authorized project" };
+  const pending = runner(planned);
+  const proposal = pending.run("view").config;
+  proposal.agents[0].target.projectName = "Unapproved project";
+  assert.throws(() => pending.run("update", { confirmed: true, revision: 1, origin: "AI", plan: proposal }), /Chatziel|Ausführungsrahmen/);
+});
+
+test("temporary and project intent remains pending and cannot manufacture a durable temporary chat URL", () => {
+  const config = plan();
+  config.agents[0].target = { kind: "NEW", projectName: "Planned project" };
+  config.agents[0].preferences = { chatType: "TEMPORARY", temporaryPersonalization: "UNPERSONALIZED", helperChatType: "TEMPORARY",
+    helperTemporaryPersonalization: "PERSONALIZED", helperDisposition: "REUSE" };
+  config.agents[0].binding = { tabId: 0, documentId: "document-a", visitId: "visit-a" };
+  const h = runner(config);
+  const view = h.run("view");
+  assert.equal(view.config.agents[0].url, undefined);
+  assert.equal(view.config.agents[0].chatId, undefined);
+  assert.deepEqual(view.config.agents[0].binding, { tabId: 0, documentId: "document-a", visitId: "visit-a" });
+  assert.equal(view.steps[0].expected.temporaryPersonalization, "UNPERSONALIZED");
+  assert.equal(view.steps[0].expected.helperTemporaryPersonalization, "PERSONALIZED");
+  assert.ok(!view.ready.includes("first"));
+  assert.throws(() => h.reserve("first"), /bereit/);
+  assert.equal(h.run("view").metrics.reserved, 0);
+  config.agents[0].binding.url = "https://chatgpt.com/c/pretend-temporary";
+  assert.ok(Core.apply(undefined, { type: "pipeline/validate", plan: config, now: 1000 }).issues.some(issue => issue.code === "INVALID_BINDING"));
+});
+
+test("OBSERVE never enters the existing send reservation path", () => {
+  const config = plan();
+  config.steps[0].action = "OBSERVE";
+  delete config.steps[0].prompt;
+  const h = runner(config);
+  assert.ok(!h.run("view").ready.includes("first"));
+  assert.throws(() => h.reserve("first"), /bereit/);
+  assert.equal(h.run("view").metrics.reserved, 0);
+  config.agents[0].target = { kind: "NEW" };
+  assert.ok(Core.apply(undefined, { type: "pipeline/validate", plan: config, now: 1000 }).issues.some(issue => issue.code === "OBSERVE_REQUIRES_BINDING"));
+});
+
+test("legacy URL edits, explicit target edits and rollback keep one binding projection", () => {
+  const h = runner();
+  h.run("control", { agent: "author", status: "PAUSED", confirmed: true });
+  let next = h.run("view").config;
+  next.agents[0].url = "https://chatgpt.com/c/replacement";
+  h.run("update", { revision: 1, plan: next, confirmed: true });
+  let agent = h.run("view").config.agents[0];
+  assert.deepEqual(agent.target, { kind: "EXISTING", url: "https://chatgpt.com/c/replacement" });
+  assert.deepEqual(agent.binding, { url: "https://chatgpt.com/c/replacement" });
+  assert.equal(agent.chatId, "replacement");
+  h.run("rollback", { revision: 2, confirmed: true });
+  assert.deepEqual(h.run("view").config.agents[0], agent);
+  next = h.run("view").config;
+  next.agents[0].target = { kind: "NEW" };
+  h.run("update", { revision: 3, plan: next, confirmed: true });
+  agent = h.run("view").config.agents[0];
+  assert.equal(agent.binding, undefined);
+  assert.equal(agent.url, undefined);
+  assert.equal(agent.chatId, undefined);
+  const restored = Core.apply(undefined, { type: "pipeline/restore", backup: h.run("export").backup, confirmed: true, now: 1000 }).state;
+  assert.deepEqual(restored.pipelines[0].plan.agents[0], agent);
+});
+
+test("invalid global delegate configuration is rejected before it can poison saved plans", () => {
+  const h = runner();
+  const before = h.snapshot();
+  assert.throws(() => h.run("preferences", { confirmed: true, preferences: { approval: { mode: "DELEGATE", agentId: "missing" } } }), /Agenten/);
+  assert.deepEqual(h.snapshot(), before);
+});
+
+
+test("a persisted OBSERVE action cannot recover or begin an old send reservation", () => {
+  const h = runner();
+  const ticket = h.reserve("first");
+  const saved = h.snapshot();
+  saved.pipelines[0].plan.steps[0].action = "OBSERVE";
+  const view = Core.apply(saved, { type: "pipeline/view", pipelineId: "demo", includeReservedDrafts: true, now: 1000 });
+  assert.deepEqual(view.reservedDrafts, []);
+  assert.throws(() => Core.apply(saved, { type: "pipeline/begin", pipelineId: "demo", ticket, confirmed: true, now: 1000,
+    observation: { status: "READY", bindingKey: ticket, observedAt: 1000, model: "fixture", effort: "standard" } }), /nicht zur Zustellung/);
+});
+
+test("planned targets do not claim a physical chat and existing exclusivity checks remain intact", () => {
+  const config = plan();
+  config.agents.forEach(agent => { agent.target = { kind: "NEW" }; });
+  const h = runner(config);
+  const second = structuredClone(config);
+  second.id = "another";
+  h.run("add", { plan: second, confirmed: true });
+  const existing = plan();
+  existing.id = "existing";
+  h.run("add", { plan: existing, confirmed: true });
+  existing.id = "duplicate";
+  const checked = h.run("validate", { plan: existing });
+  assert.ok(checked.issues.some(issue => issue.severity === "ERROR"));
+  assert.throws(() => h.run("add", { plan: existing, confirmed: true }), /bereits gebunden/);
+  const repeated = plan();
+  repeated.agents[1].url = repeated.agents[0].url;
+  assert.ok(Core.apply(undefined, { type: "pipeline/validate", plan: repeated, now: 1000 }).issues.some(issue => issue.severity === "ERROR"));
+});
+
+
+test("reusing a NEW authoring plan never promotes its legacy URL into an observed binding", () => {
+  const config = plan();
+  config.agents[0].target = { kind: "NEW" };
+  const h = runner(config);
+  assert.equal(h.run("validate", { plan: config }).issues.some(issue => issue.severity === "ERROR"), false);
+  h.run("update", { confirmed: true, revision: 1, plan: config });
+  const agent = h.run("view").config.agents[0];
+  assert.deepEqual(agent.target, { kind: "NEW" });
+  assert.equal(agent.binding, undefined);
+  assert.equal(agent.chatId, undefined);
+  assert.equal(agent.url, undefined);
+});
+
+test("an AI edit cannot turn an observation into a send step", () => {
+  const config = plan();
+  config.steps[0].action = "OBSERVE";
+  const h = runner(config);
+  const proposal = h.run("view").config;
+  proposal.steps[0].action = "SEND";
+  delete proposal.steps[0].observeWhen;
+  assert.throws(() => h.run("update", { confirmed: true, origin: "AI", revision: 1, plan: proposal }), /Beobachtung|Berechtigung/);
+});
+
+for (const retainObservation of [false, true]) {
+  test(`AI cannot ${retainObservation ? "add SEND beside" : "replace"} an observation-only chat under a new step ID`, () => {
+    const config = plan();
+    config.steps = [{ id: "observe", agent: "author", action: "OBSERVE" }];
+    const h = runner(config);
+    const proposal = h.run("view").config;
+    if (!retainObservation) proposal.steps = [];
+    proposal.steps.push({ id: "new-send", agent: "author", action: "SEND", prompt: "Unapproved message" });
+    assert.throws(() => h.run("update", { confirmed: true, origin: "AI", revision: 1, plan: proposal }), /Berechtigung|Beobachtung|Senden/);
+    const unchanged = h.run("view");
+    assert.equal(unchanged.revision, 1);
+    assert.deepEqual(unchanged.config.steps.map(step => step.id), ["observe"]);
+    assert.equal(unchanged.metrics.reserved, 0);
+  });
+}
+
+test("AI can add new work to a chat already authorized to SEND", () => {
+  const config = plan();
+  config.steps = [{ id: "original", agent: "author", action: "SEND", prompt: "Authorized work" }];
+  const h = runner(config);
+  const proposal = h.run("view").config;
+  proposal.steps.push({ id: "additional", agent: "author", action: "SEND", prompt: "Additional authorized work" });
+  h.run("update", { confirmed: true, origin: "AI", revision: 1, plan: proposal });
+  assert.ok(h.run("view").ready.includes("additional"));
+  const ticket = h.reserve("additional", { revision: 2 });
+  assert.equal(JSON.parse(ticket)[2], "additional");
+  assert.equal(h.run("view").metrics.reserved, 1);
+});
+
+test("an idle paused EXISTING chat can become NEW beside another unbound NEW target", () => {
+  const config = plan();
+  config.agents[1].target = { kind: "NEW" };
+  const h = runner(config);
+  const proposal = h.run("view").config;
+  proposal.agents[0].target = { kind: "NEW" };
+  assert.equal(h.run("validate", { plan: proposal }).issues.some(issue => issue.severity === "ERROR"), false);
+  assert.throws(() => h.run("update", { confirmed: true, revision: 1, plan: proposal }), /Pausiere/);
+  h.run("control", { agent: "author", status: "PAUSED", confirmed: true });
+  const duplicate = structuredClone(proposal);
+  duplicate.agents[0].target = { kind: "EXISTING", url: config.agents[2].url };
+  assert.throws(() => h.run("update", { confirmed: true, revision: 1, plan: duplicate }), /doppelt|gebunden/);
+  h.run("update", { confirmed: true, revision: 1, plan: proposal });
+  const view = h.run("view");
+  assert.equal(view.revision, 2);
+  for (const agent of view.config.agents.slice(0, 2)) {
+    assert.deepEqual(agent.target, { kind: "NEW" });
+    assert.equal(agent.binding, undefined);
+    assert.equal(agent.chatId, undefined);
+  }
+  assert.equal(view.metrics.reserved, 0);
+  assert.deepEqual(h.snapshot().pipelines[0].retired, ["author"]);
+
+  const active = runner(config);
+  const ticket = active.reserve("first");
+  active.run("control", { agent: "author", status: "PAUSED", confirmed: true });
+  const busyProposal = active.run("view").config;
+  busyProposal.agents[0].target = { kind: "NEW" };
+  assert.throws(() => active.run("update", { confirmed: true, revision: 1, plan: busyProposal }), /Checkpoint/);
+  assert.equal(active.run("view").steps[0].ticket, ticket);
+  assert.equal(active.run("view").metrics.reserved, 1);
+});

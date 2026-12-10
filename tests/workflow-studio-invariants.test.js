@@ -134,7 +134,8 @@ test("handoff bootstrap is reserved once, preference-checked, confirmed and char
   const checkpoint = { step: "work", generation: 1, ticket: original, reference: "https://chatgpt.com/space/page_checkpoint" };
   const transfer = { agent: "producer", generation: 1, step: "work", checkpoint };
   const bootstrap = h.action("handoffReserve", transfer);
-  assert.deepEqual(bootstrap.expected, { model: "fixture-model", effort: "standard" });
+  assert.equal(bootstrap.expected.model, "fixture-model");
+  assert.equal(bootstrap.expected.effort, "standard");
   assert.equal(bootstrap.status, "RESERVED");
   assert.equal(bootstrap.existing, false);
   assert.equal(h.action("handoffReserve", transfer).ticket, bootstrap.ticket);

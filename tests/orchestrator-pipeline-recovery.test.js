@@ -65,7 +65,7 @@ test("persisted unsent reservations recover the original draft and spend with fr
   edited.steps[0].title = "A new visual title";
   edited.steps[0].preferences = { model: "new-model" };
   h.run("update", { plan: edited, revision: before.revision });
-  assert.deepEqual(recovered(), [{ ...entry, draft: { ...draft, expected: { model: "new-model", effort } } }]);
+  assert.deepEqual(recovered(), [{ ...entry, draft: { ...draft, expected: { ...draft.expected, model: "new-model", effort } } }]);
   assert.equal(h.get().sequence, 1);
   assert.equal(h.get().agents.primary.used, 1);
 });
@@ -254,6 +254,10 @@ test("handoff requires the exact active checkpoint, then keeps dependencies, sco
   assert.equal(h.run("handoff", transfer).generation, 2);
   const { plan: rebound, agents, runs, retired } = h.get();
   assert.deepEqual(agents.primary, { generation: 2, used: 1, status: "PAUSED", controlVersion: 1 });
+  assert.deepEqual(rebound.agents[0].target, { kind: "EXISTING", url: next });
+  assert.deepEqual(rebound.agents[0].binding, { url: next });
+  assert.equal(rebound.agents[0].url, next);
+  assert.equal(rebound.agents[0].chatId, "replacement");
   assert.equal(rebound.agents[0].budget, config.agents[0].budget);
   assert.deepEqual(rebound.agents[0].permissions, ["research"]);
   assert.deepEqual(rebound.steps[1].needs, [{ step: "research", on: "SUCCESS" }]);
@@ -266,7 +270,8 @@ test("handoff requires the exact active checkpoint, then keeps dependencies, sco
   const reopened = h.reserve();
   assert.equal(reopened.draft.url, next);
   assert.equal(reopened.draft.text.includes(page), true);
-  assert.deepEqual(reopened.draft.expected, { model, effort });
+  assert.equal(reopened.draft.expected.model, model);
+  assert.equal(reopened.draft.expected.effort, effort);
   assert.notEqual(reopened.ticket, first.ticket);
   assert.equal(h.get().agents.primary.used, 2);
   h.begin(reopened.ticket);
@@ -396,3 +401,47 @@ test("rolling back the plan restores instructions without reverting the chat or 
   assert.equal(after.runs.research.checkpoint, page);
   assert.deepEqual(after.retired, ["one-primary"]);
 });
+
+for (const sourceKind of ["OBSERVE", "unbound NEW"]) {
+  const makeSourceInert = h => {
+    if (sourceKind === "OBSERVE") {
+      h.get().plan.steps[0].action = "OBSERVE";
+      delete h.get().plan.steps[0].prompt;
+    } else {
+      const agent = h.get().plan.agents[0];
+      agent.target = { kind: "NEW" };
+      delete agent.binding;
+      delete agent.url;
+      delete agent.chatId;
+    }
+  };
+
+  test(`${sourceKind} cannot reserve a handoff from an old ordinary send reservation`, () => {
+    const h = harness();
+    const { ticket } = h.reserve();
+    h.run("control", { agent: "primary", status: "PAUSED" });
+    makeSourceInert(h);
+    const transfer = { agent: "primary", generation: 1, step: "research",
+      checkpoint: { step: "research", generation: 1, ticket, reference: page } };
+    assert.throws(() => h.run("handoffReserve", transfer), /Sendebindung/);
+    assert.equal(h.get().agents.primary.used, 1);
+    assert.equal(h.get().agents.primary.bootstrap, undefined);
+    assert.equal(h.get().runs.research.ticket, ticket);
+  });
+
+  test(`${sourceKind} cannot begin an already persisted handoff bootstrap`, () => {
+    const h = harness();
+    const original = h.reserve();
+    h.run("control", { agent: "primary", status: "PAUSED" });
+    const transfer = { agent: "primary", generation: 1, step: "research",
+      checkpoint: { step: "research", generation: 1, ticket: original.ticket, reference: page } };
+    const bootstrap = h.run("handoffReserve", transfer);
+    assert.equal(h.get().agents.primary.used, 2);
+    makeSourceInert(h);
+    assert.throws(() => h.begin(bootstrap.ticket), /Sendebindung/);
+    assert.equal(h.get().agents.primary.bootstrap.status, "RESERVED");
+    assert.equal(h.get().agents.primary.bootstrap.startedAt, undefined);
+    assert.equal(h.get().agents.primary.used, 2);
+    assert.equal(h.get().runs.research.ticket, original.ticket);
+  });
+}

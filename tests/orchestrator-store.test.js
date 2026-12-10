@@ -77,3 +77,23 @@ test("inspection and explicit copy share the same lock as mutations", async () =
   await Promise.all([read, write]);
   assert.deepEqual(steps, ["inspect", "copied", "prepared"]);
 });
+
+
+test("validating fresh and invalid imported plans does not initialize or write storage", async () => {
+  const saved = {};
+  let writes = 0;
+  const context = {
+    navigator: { locks: { request: async (_key, operation) => operation() } },
+    YOLOShared: { storageGet: async () => structuredClone(saved), storageSet: async () => { writes++; } },
+    YOLOOrchestratorCore: require("../orchestrator/core.js")
+  };
+  runInNewContext(source(), context);
+  const plan = { id: "planned", agents: [{ id: "new", target: { kind: "NEW" }, budget: 1 }], steps: [{ id: "work", agent: "new", prompt: "Work" }] };
+  const checked = await context.YOLOOrchestratorStore.run({ type: "pipeline/validate", plan, now: 1000 });
+  assert.equal(checked.issues.some(issue => issue.severity === "ERROR"), false);
+  plan.agents[0].target = { kind: "EXISTING" };
+  const invalid = await context.YOLOOrchestratorStore.run({ type: "pipeline/validate", plan, now: 1000 });
+  assert.equal(invalid.issues.some(issue => issue.severity === "ERROR"), true);
+  assert.equal(writes, 0);
+  assert.deepEqual(saved, {});
+});
