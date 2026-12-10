@@ -12,6 +12,8 @@
 
 **Spec:** [`../../../PROJECT_VISION.md`](../../../PROJECT_VISION.md) (freigegebener Master-Prompt mit allen 20 Abschnitten); [`../../../references/chatgpt-exporter/README.md`](../../../references/chatgpt-exporter/README.md) und unveränderte Exporter-Datei.
 
+**Arbeitssteuerung:** [AGENTS.md](../../../AGENTS.md) verbindet Skills, Ausführung, aktuelle [GitHub-Issues](https://github.com/ErpeUser/chatgpt-web-orchestrator/issues) (#6–#18) und Nachweise. Vor dem Start und bei Wiederaufnahme lesen; vorhandene Tasks/Issues gezielt aktualisieren, nicht erneut anlegen.
+
 **Repository:** https://github.com/ErpeUser/chatgpt-web-orchestrator, `main`, untersuchter Commit `06d88769d4be21993c88ead17cf62d09d1d017c2`, Git-Tree `c6b67c397b3b983c0738130b862af8bff21d82e6`, Studio 0.3.1. Stand 10.12.2026. Dieser Plan ist ein Ausführungsvorschlag, kein Nachweis bereits umgesetzter Änderungen.
 
 ## Global Constraints
