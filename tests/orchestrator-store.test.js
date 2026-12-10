@@ -1,0 +1,79 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { runInNewContext } = require("node:vm");
+
+const source = () => readFileSync(join(__dirname, "../orchestrator/store.js"), "utf8");
+
+function fixture() {
+  const saved = {};
+  let tail = Promise.resolve();
+  let failWrite = false;
+  const locks = {
+    request(key, operation) {
+      assert.equal(key, "orchestrator.v1");
+      const current = tail.then(operation);
+      tail = current.catch(() => {});
+      return current;
+    }
+  };
+  const YOLOShared = {
+    async storageGet() {
+      return structuredClone(saved);
+    },
+    async storageSet(changes) {
+      if (failWrite) throw new Error("disk write failed");
+      Object.assign(saved, structuredClone(changes));
+    }
+  };
+  const YOLOOrchestratorCore = {
+    apply(state = { count: 0 }, action) {
+      if (action.type === "read") return { state };
+      if (state.count) throw new Error("duplicate scheduling attempt");
+      return { state: { count: 1 }, draft: "one draft" };
+    }
+  };
+  function openTab() {
+    const context = { navigator: { locks }, structuredClone, YOLOShared, YOLOOrchestratorCore };
+    runInNewContext(source(), context);
+    return context.YOLOOrchestratorStore;
+  }
+  return { openTab, failNextWrite: () => { failWrite = true; } };
+}
+
+test("two tabs share one reservation and a reopened tab observes it", async () => {
+  const { openTab } = fixture();
+  const first = openTab();
+  const second = openTab();
+  const results = await Promise.allSettled([
+    first.run({ type: "prepare" }), second.run({ type: "prepare" })
+  ]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(results.find(result => result.status === "rejected").reason.message, "duplicate scheduling attempt");
+  assert.equal((await openTab().run({ type: "read" })).state.count, 1);
+});
+
+test("an unsuccessful storage commit never exposes a draft", async () => {
+  const { openTab, failNextWrite } = fixture();
+  failNextWrite();
+  await assert.rejects(openTab().run({ type: "prepare" }), /disk write failed/);
+  assert.equal(await openTab().inspect(state => state.count), 0);
+});
+
+test("inspection and explicit copy share the same lock as mutations", async () => {
+  const { openTab } = fixture();
+  const steps = [];
+  let finishCopy;
+  const copied = new Promise(resolve => { finishCopy = resolve; });
+  const read = openTab().inspect(async () => {
+    steps.push("inspect");
+    await copied;
+    steps.push("copied");
+  });
+  const write = openTab().run({ type: "prepare" }).then(() => steps.push("prepared"));
+  await Promise.resolve();
+  finishCopy();
+  await Promise.all([read, write]);
+  assert.deepEqual(steps, ["inspect", "copied", "prepared"]);
+});

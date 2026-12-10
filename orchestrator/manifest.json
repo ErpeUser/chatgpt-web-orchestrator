@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Universal Visual Workflow Studio",
+  "version": "0.3.1",
+  "minimum_chrome_version": "120",
+  "description": "Visuelle Chat-Workflows mit gebundener Browser-Ausführung, Thinking-Prüfung und Wiederaufnahme.",
+  "permissions": ["storage", "activeTab", "scripting", "alarms"],
+  "host_permissions": ["https://chatgpt.com/*"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+  },
+  "action": { "default_title": "Studio öffnen · Im reservierten Chat Modell und Thinking prüfen" },
+  "options_ui": { "page": "index.html", "open_in_tab": true },
+  "background": { "service_worker": "launch.js" }
+}

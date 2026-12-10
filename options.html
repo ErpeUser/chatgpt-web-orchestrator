@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>YOLO Advanced Settings</title>
+    <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="options.css">
+  </head>
+  <body>
+    <div class="settings-app">
+      <aside class="settings-sidebar" aria-label="YOLO settings navigation">
+        <div class="sidebar-brand">
+          <span class="brand-mark" aria-hidden="true">Y</span>
+          <div><strong>YOLO</strong><span>Control center</span></div>
+        </div>
+
+        <label class="settings-search">
+          <span class="sr-only">Search settings</span>
+          <span class="search-icon" aria-hidden="true">⌕</span>
+          <input id="settingsSearch" type="search" autocomplete="off" placeholder="Search settings…">
+          <button id="clearSearch" type="button" aria-label="Clear settings search" hidden>×</button>
+        </label>
+
+        <nav class="section-nav" aria-label="Settings sections">
+          <button type="button" data-section-link="overview" aria-current="page"><span aria-hidden="true">◉</span>Overview</button>
+          <button type="button" data-section-link="queue"><span aria-hidden="true">≡</span>Queue</button>
+          <button type="button" data-section-link="approvals"><span aria-hidden="true">✓</span>Approvals</button>
+          <button type="button" data-section-link="recovery"><span aria-hidden="true">↻</span>Recovery</button>
+          <button type="button" data-section-link="nudges"><span aria-hidden="true">↗</span>Nudges</button>
+          <button type="button" data-section-link="refresh"><span aria-hidden="true">⟳</span>Refresh</button>
+          <button type="button" data-section-link="safety"><span aria-hidden="true">◇</span>Safety</button>
+          <button type="button" data-section-link="templates"><span aria-hidden="true">▤</span>Templates</button>
+          <button type="button" data-section-link="data"><span aria-hidden="true">•••</span>Data &amp; resets</button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <span id="sectionCount" aria-live="polite">9 sections</span>
+          <span>Local only</span>
+        </div>
+      </aside>
+
+      <main class="settings-workspace">
+        <header class="workspace-header">
+          <div class="workspace-heading">
+            <p class="eyebrow">ADVANCED SETTINGS</p>
+            <h1>Automation controls</h1>
+            <p id="scope" title="">Loading conversation…</p>
+          </div>
+          <div class="save-state">
+            <span class="save-dot" aria-hidden="true"></span>
+            <span id="saveStatus" role="status" aria-live="polite">Loading…</span>
+          </div>
+        </header>
+
+        <div id="searchEmpty" class="search-empty" role="status" hidden>
+          <strong>No settings found</strong>
+          <span>Try a broader term such as “delay”, “queue”, or “limit”.</span>
+        </div>
+
+        <section id="overview" class="settings-section overview-section" data-settings-section data-search-text="overview profile preset automation master switch enabled mode">
+          <header class="section-header">
+            <div><p class="section-eyebrow">CURRENT CONVERSATION</p><h2>Overview</h2><p>Choose an operating profile, then fine-tune individual behavior below.</p></div>
+          </header>
+          <div class="overview-grid">
+            <label class="overview-control">
+              <span class="control-copy"><strong>Operating profile</strong><small>Safe is conservative, Balanced is the default, and Fast shortens queue timing.</small></span>
+              <select data-setting="profile" data-kind="string" id="profile">
+                <option value="safe">Safe</option>
+                <option value="balanced">Balanced</option>
+                <option value="fast">Fast</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            <label class="overview-control">
+              <span class="control-copy"><strong>Run automation</strong><small>Master switch for every automatic action in this conversation.</small></span>
+              <input data-setting="enabled" data-kind="boolean" type="checkbox" role="switch" aria-label="Run automation">
+            </label>
+          </div>
+          <div class="profile-note"><span aria-hidden="true">i</span><p>Editing any detailed control changes the profile to <strong>Custom</strong>. Your settings save automatically.</p></div>
+        </section>
+
+        <section id="queue" class="settings-section" data-settings-section data-search-text="queue messages delivery interval idle hourly limit retry backoff pause failure auto run">
+          <header class="section-header">
+            <div><p class="section-eyebrow">DELIVERY</p><h2>Queue</h2><p>Control when queued messages send, retry, and stop after failures.</p></div>
+            <label class="section-switch"><span>Auto-run</span><input data-setting="queueAutoRunEnabled" data-kind="boolean" type="checkbox" role="switch" aria-label="Enable queue auto-run"></label>
+          </header>
+          <div class="settings-card">
+            <div class="setting-row"><span class="control-copy"><strong>Send interval</strong><small>Random wait between successful queued sends.</small></span><div class="range-controls"><label><span>Minimum</span><div class="number-control"><input data-setting="queueIntervalMinSec" data-kind="number" type="number" min="0" step="1"><em>sec</em></div></label><label><span>Maximum</span><div class="number-control"><input data-setting="queueIntervalMaxSec" data-kind="number" type="number" min="0" step="1"><em>sec</em></div></label></div></div>
+            <label class="setting-row"><span class="control-copy"><strong>Idle before send</strong><small>How long ChatGPT must remain idle before the next message.</small></span><div class="number-control"><input data-setting="queueIdleSec" data-kind="number" type="number" min="0" step="1"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Hourly limit</strong><small>Maximum automatic queue deliveries during a rolling hour.</small></span><div class="number-control"><input data-setting="queueLimitPerHour" data-kind="number" type="number" min="0" step="1"><em>messages</em></div></label>
+          </div>
+          <div class="settings-card">
+            <label class="setting-row"><span class="control-copy"><strong>Automatic retries</strong><small>Retry safe pre-submit failures before stopping.</small></span><div class="number-control"><input data-setting="queueMaxRetries" data-kind="number" type="number" min="0" step="1"><em>retries</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Retry backoff</strong><small>Wait before retrying a failed delivery.</small></span><div class="number-control"><input data-setting="queueRetryBackoffSec" data-kind="number" type="number" min="1" step="1"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Pause after final failure</strong><small>Stop instead of continuing past a permanently failed message.</small></span><input data-setting="queuePauseOnFailure" data-kind="boolean" type="checkbox" role="switch" aria-label="Pause queue after final failure"></label>
+          </div>
+        </section>
+
+        <section id="approvals" class="settings-section" data-settings-section data-search-text="approval permission policy safe writes destructive delay cooldown hourly limit">
+          <header class="section-header">
+            <div><p class="section-eyebrow">EXTERNAL APPROVALS</p><h2>Approvals</h2><p>Explicit opt-in for accepting action cards shown by ChatGPT. Keep this off unless you understand the risk.</p></div>
+            <label class="section-switch"><span>Enabled</span><input data-setting="approvalsEnabled" data-kind="boolean" type="checkbox" role="switch" aria-label="Enable approvals"></label>
+          </header>
+          <div class="settings-card">
+            <label class="setting-row stacked"><span class="control-copy"><strong>Approval policy</strong><small>Safe accepts only non-sensitive confirmations. Writes also accepts file or repository write prompts presented by ChatGPT. All additionally permits sensitive permissions and destructive actions.</small></span><select data-setting="approvalPolicy" data-kind="string"><option value="safe">Non-sensitive confirmations only</option><option value="writes">Include file or repository write prompts</option><option value="all">Include sensitive and destructive actions</option></select></label>
+            <div class="setting-row"><span class="control-copy"><strong>Approval delay</strong><small>Random pause before re-checking and clicking the card.</small></span><div class="range-controls"><label><span>Minimum</span><div class="number-control"><input data-setting="approvalDelayMinSec" data-kind="number" type="number" min="0" step="0.5"><em>sec</em></div></label><label><span>Maximum</span><div class="number-control"><input data-setting="approvalDelayMaxSec" data-kind="number" type="number" min="0" step="0.5"><em>sec</em></div></label></div></div>
+            <label class="setting-row"><span class="control-copy"><strong>Cooldown</strong><small>Minimum time between approval actions.</small></span><div class="number-control"><input data-setting="approvalCooldownSec" data-kind="number" type="number" min="0" step="1"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Hourly limit</strong><small>Maximum approval actions during a rolling hour.</small></span><div class="number-control"><input data-setting="approvalLimitPerHour" data-kind="number" type="number" min="0" step="1"><em>actions</em></div></label>
+          </div>
+        </section>
+
+        <section id="recovery" class="settings-section" data-settings-section data-search-text="error recovery continue refresh strategy delay cooldown hourly limit failure">
+          <header class="section-header">
+            <div><p class="section-eyebrow">FAILURE HANDLING</p><h2>Error recovery</h2><p>Define how YOLO responds when a conversation reports an error.</p></div>
+            <label class="section-switch"><span>Enabled</span><input data-setting="errorRecoveryEnabled" data-kind="boolean" type="checkbox" role="switch" aria-label="Enable recovery"></label>
+          </header>
+          <div class="settings-card">
+            <label class="setting-row stacked"><span class="control-copy"><strong>Recovery strategy</strong><small>Order Continue and page refresh attempts.</small></span><select data-setting="errorRecoveryStrategy" data-kind="string"><option value="continue-first">Continue, then refresh</option><option value="refresh-first">Refresh, then Continue</option><option value="continue-only">Continue only</option><option value="refresh-only">Refresh only</option></select></label>
+            <div class="setting-row"><span class="control-copy"><strong>Recovery delay</strong><small>Random pause before acting on the detected error.</small></span><div class="range-controls"><label><span>Minimum</span><div class="number-control"><input data-setting="errorDelayMinSec" data-kind="number" type="number" min="0" step="0.5"><em>sec</em></div></label><label><span>Maximum</span><div class="number-control"><input data-setting="errorDelayMaxSec" data-kind="number" type="number" min="0" step="0.5"><em>sec</em></div></label></div></div>
+            <label class="setting-row"><span class="control-copy"><strong>Cooldown</strong><small>Minimum time between recovery attempts.</small></span><div class="number-control"><input data-setting="errorCooldownSec" data-kind="number" type="number" min="0" step="1"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Hourly limit</strong><small>Maximum recovery actions during a rolling hour.</small></span><div class="number-control"><input data-setting="errorLimitPerHour" data-kind="number" type="number" min="0" step="1"><em>actions</em></div></label>
+          </div>
+        </section>
+
+        <section id="nudges" class="settings-section" data-settings-section data-search-text="deep nudges prompt idle cooldown hourly limit continue work">
+          <header class="section-header">
+            <div><p class="section-eyebrow">CONTINUATION</p><h2>Deep nudges</h2><p>Prompt ChatGPT to continue useful work after it becomes idle.</p></div>
+            <label class="section-switch"><span>Enabled</span><input data-setting="deepNudgesEnabled" data-kind="boolean" type="checkbox" role="switch" aria-label="Enable nudges"></label>
+          </header>
+          <div class="settings-card">
+            <label class="setting-row"><span class="control-copy"><strong>Idle before nudge</strong><small>Required quiet time before sending the prompt.</small></span><div class="number-control"><input data-setting="deepNudgeIdleSec" data-kind="number" type="number" min="5" step="5"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Cooldown</strong><small>Minimum time between nudges.</small></span><div class="number-control"><input data-setting="deepNudgeCooldownSec" data-kind="number" type="number" min="5" step="5"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Hourly limit</strong><small>Maximum nudges during a rolling hour.</small></span><div class="number-control"><input data-setting="deepNudgeLimitPerHour" data-kind="number" type="number" min="0" step="1"><em>actions</em></div></label>
+            <label class="setting-row stacked"><span class="control-copy"><strong>Nudge prompt</strong><small>The instruction inserted when ChatGPT is idle.</small></span><textarea data-setting="deepNudgePrompt" data-kind="string" rows="6" maxlength="4000"></textarea></label>
+          </div>
+        </section>
+
+        <section id="refresh" class="settings-section" data-settings-section data-search-text="idle refresh stale conversation required idle cooldown interval hourly limit">
+          <header class="section-header">
+            <div><p class="section-eyebrow">STALE CONVERSATIONS</p><h2>Idle refresh</h2><p>Recover heavy conversations without interrupting active work.</p></div>
+            <label class="section-switch"><span>Enabled</span><input data-setting="autoRefreshEnabled" data-kind="boolean" type="checkbox" role="switch" aria-label="Enable refresh"></label>
+          </header>
+          <div class="settings-card">
+            <label class="setting-row"><span class="control-copy"><strong>Required idle</strong><small>How long the conversation must be quiet first.</small></span><div class="number-control"><input data-setting="refreshIdleMin" data-kind="number" type="number" min="0" step="0.5"><em>min</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Cooldown</strong><small>Minimum time between page refreshes.</small></span><div class="number-control"><input data-setting="refreshCooldownMin" data-kind="number" type="number" min="0" step="0.5"><em>min</em></div></label>
+            <div class="setting-row"><span class="control-copy"><strong>Refresh interval</strong><small>Random schedule used while the page remains stale.</small></span><div class="range-controls"><label><span>Minimum</span><div class="number-control"><input data-setting="refreshIntervalMinMin" data-kind="number" type="number" min="0.25" step="0.25"><em>min</em></div></label><label><span>Maximum</span><div class="number-control"><input data-setting="refreshIntervalMaxMin" data-kind="number" type="number" min="0.25" step="0.25"><em>min</em></div></label></div></div>
+            <label class="setting-row"><span class="control-copy"><strong>Hourly limit</strong><small>Maximum refreshes during a rolling hour.</small></span><div class="number-control"><input data-setting="refreshLimitPerHour" data-kind="number" type="number" min="0" step="1"><em>refreshes</em></div></label>
+          </div>
+        </section>
+
+        <section id="safety" class="settings-section" data-settings-section data-search-text="safety engine load grace scan interval session action limit composer draft protection tabs memory saver overnight workflow">
+          <header class="section-header"><div><p class="section-eyebrow">GUARDRAILS</p><h2>Safety &amp; engine</h2><p>Global timing and input protections for the selected conversation.</p></div></header>
+          <div class="settings-card">
+            <label class="setting-row"><span class="control-copy"><strong>Page-load grace</strong><small>Wait after navigation before automation begins scanning.</small></span><div class="number-control"><input data-setting="loadGraceSec" data-kind="number" type="number" min="0" step="1"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Scan interval</strong><small>Visible-tab baseline. Hidden and generating tabs automatically back off further.</small></span><div class="number-control"><input data-setting="scanIntervalSec" data-kind="number" type="number" min="1" step="1"><em>sec</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Protect active workflows</strong><small>Keep running Goal/Loop tabs out of Chrome Memory Saver. Disable this when memory pressure matters more than uninterrupted overnight work.</small></span><input data-setting="protectActiveWorkflowTabs" data-kind="boolean" type="checkbox" role="switch" aria-label="Protect active workflow tabs from automatic discard"></label>
+            <label class="setting-row"><span class="control-copy"><strong>Session action limit</strong><small>Hard cap across automatic actions until runtime history is reset.</small></span><div class="number-control"><input data-setting="maxActionsPerSession" data-kind="number" type="number" min="0" step="1"><em>actions</em></div></label>
+            <label class="setting-row"><span class="control-copy"><strong>Protect composer drafts</strong><small>Always on. YOLO never replaces text already typed into ChatGPT.</small></span><input data-setting="pauseOnComposerText" data-kind="boolean" type="checkbox" role="switch" aria-label="Composer draft protection is always enabled" checked disabled></label>
+          </div>
+        </section>
+
+        <section id="templates" class="settings-section templates-section" data-settings-section data-search-text="templates reusable message date time platform conversation create edit delete restore defaults">
+          <header class="section-header">
+            <div><p class="section-eyebrow">REUSABLE INSTRUCTIONS</p><h2>Templates</h2><p>Build reusable queue messages with <code>{{date}}</code>, <code>{{time}}</code>, <code>{{platform}}</code>, and <code>{{conversation}}</code>.</p></div>
+            <button id="resetTemplates" class="secondary-button" type="button">Restore defaults</button>
+          </header>
+          <div class="template-workspace">
+            <div class="template-editor">
+              <label><span>Template name</span><input id="templateName" type="text" maxlength="80" placeholder="Review and fix"></label>
+              <label><span>Message</span><textarea id="templateText" rows="7" maxlength="8000" placeholder="Review the work deeply, fix every valid issue, and validate again."></textarea></label>
+              <div class="template-editor-actions"><button id="saveTemplate" class="primary-button" type="button">Add template</button><button id="cancelTemplate" class="secondary-button" type="button" hidden>Cancel edit</button></div>
+              <p id="templateStatus" role="status" aria-live="polite"></p>
+            </div>
+            <div class="template-library">
+              <div class="library-heading"><strong>Saved templates</strong><span>Available in every conversation</span></div>
+              <ol id="templateList" class="template-list"></ol>
+            </div>
+          </div>
+        </section>
+
+        <section id="data" class="settings-section" data-settings-section data-search-text="data reset defaults runtime history session limits danger restore">
+          <header class="section-header"><div><p class="section-eyebrow">MAINTENANCE</p><h2>Data &amp; resets</h2><p>Restore configuration or clear volatile runtime counters without deleting queue content.</p></div></header>
+          <div class="settings-card danger-card">
+            <div class="setting-row"><span class="control-copy"><strong>Reset session history</strong><small>Clear action counters, cooldown history, and runtime state for this conversation.</small></span><button id="resetRuntime" class="secondary-button" type="button">Reset runtime</button></div>
+            <div class="setting-row"><span class="control-copy"><strong>Restore default settings</strong><small>Reset every automation setting while preserving the current master on/off state.</small></span><button id="resetDefaults" class="danger-button" type="button">Restore defaults</button></div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="config.js"></script>
+    <script src="shared.js"></script>
+    <script src="options.js"></script>
+    <script src="options-ui.js"></script>
+  </body>
+</html>

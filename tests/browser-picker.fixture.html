@@ -1,0 +1,121 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Isolated model picker fixture</title>
+<style>[role="menu"] { display: block; } [hidden] { display: none; }</style>
+<main data-app-shell-active-page="false">
+  <form><textarea id="inactive-composer"></textarea>
+    <button type="button" data-testid="model-switcher-dropdown-button" aria-haspopup="menu" data-selected-model="other-chat"></button>
+  </form>
+</main>
+<main data-app-shell-active-page="true">
+  <form data-chatgpt-composer>
+    <textarea id="prompt-textarea"></textarea>
+    <button type="button" id="model-picker" data-composer-navigation-target="reasoning" aria-haspopup="menu" aria-controls="actual-menu" data-selected-model="provider-a" data-selected-reasoning-effort="medium">Any localized label</button>
+  </form>
+</main>
+<div role="menu" id="actual-menu" hidden>
+  <button type="button" role="menuitemradio" data-model-id="provider-b" data-model-selected="false">Unrelated model label</button>
+  <button type="button" role="menuitemradio" data-thinking-tier="extra-high">Localized effort</button>
+  <div data-model-reasoning-effort-slider>
+    <button type="button" role="slider" aria-valuemin="0" aria-valuemax="2" aria-valuenow="2">Thinking slider</button>
+    <button type="button" data-selected="false">First</button>
+    <button type="button" data-selected="false">Second</button>
+    <button type="button" data-selected="true">Third</button>
+  </div>
+</div>
+<pre id="result" data-state="running"></pre>
+<script src="../orchestrator/preferences.js"></script>
+<script src="../orchestrator/picker.js"></script>
+<script>
+  const result = document.getElementById("result");
+  const picker = document.getElementById("model-picker");
+  const menu = document.getElementById("actual-menu");
+  picker.addEventListener("click", () => { menu.hidden = !menu.hidden; });
+  menu.addEventListener("keydown", event => { if (event.key === "Escape") menu.hidden = true; });
+  menu.querySelector("[data-model-id]").addEventListener("click", event => {
+    picker.dataset.selectedModel = event.currentTarget.dataset.modelId;
+    menu.hidden = true;
+  });
+  menu.querySelector("[data-thinking-tier]").addEventListener("click", event => {
+    picker.dataset.selectedReasoningEffort = event.currentTarget.dataset.thinkingTier;
+    menu.hidden = true;
+  });
+  const slider = menu.querySelector('[role="slider"]');
+  slider.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    const now = Number(slider.getAttribute("aria-valuenow"));
+    const next = now + (event.key === "ArrowLeft" ? -1 : 1);
+    slider.setAttribute("aria-valuenow", next);
+    picker.dataset.selectedReasoningEffort = ["medium", "high", "extra-high"][next];
+  });
+
+  (async () => {
+    const adapter = globalThis.YOLOOrchestratorPicker;
+    const conversationUrl = location.href;
+    const options = { conversationUrl };
+    const checks = [];
+    const assert = (condition, name) => {
+      if (!condition) throw new Error(name);
+      checks.push(name);
+    };
+    const reject = async (call, reason) => {
+      try { await call(); } catch (error) { return error.message === reason; }
+      return false;
+    };
+    const initial = adapter.read(options);
+    assert(initial.model === "provider-a" && initial.effort === "medium", "reads the active composer by native attributes");
+    const configured = await adapter.configure({ ...options, model: "provider-b", effort: "max" });
+    assert(configured.model === "provider-b" && configured.effort === "max", "selects and verifies dynamically available options despite unrelated labels");
+    const fromSlider = await adapter.configure({ ...options, model: "provider-b", effort: "medium" });
+    assert(fromSlider.effort === "medium" && fromSlider.model === "provider-b", "uses the bounded native slider and verifies the whole pair");
+    await adapter.configure({ ...options, model: "provider-b", effort: "high" });
+    menu.querySelector('[data-selected="false"]').setAttribute("data-locked", "true");
+    assert(await reject(() => adapter.configure({ ...options, effort: "medium" }), "PREFERRED_UNAVAILABLE"), "blocks a locked Thinking tier without switching models");
+    assert(await reject(() => adapter.configure({ ...options, model: "unknown" }), "PREFERRED_UNAVAILABLE"), "blocks an unavailable model");
+    const field = document.getElementById("prompt-textarea");
+    field.value = "Existing user draft";
+    assert(await reject(() => adapter.configure({ ...options, model: "provider-b" }), "USER_DRAFT"), "preserves the operator's draft");
+    assert(field.value === "Existing user draft", "does not modify the composer");
+    field.value = "";
+    assert(adapter.read({ conversationUrl: conversationUrl + "?wrong-chat" }).status === "UI_CHANGED", "refuses a different conversation URL");
+    assert(await reject(() => adapter.configure({ ...options, guard: () => false, model: "provider-b" }), "CHECK_REQUIRED"), "stops work after reservation invalidation");
+    const dialog = document.createElement("dialog");
+    document.body.append(dialog);
+    dialog.showModal();
+    assert(await reject(() => adapter.configure(options), "BUSY"), "rejects a blocking dialog even when the choice is unchanged");
+    dialog.remove();
+    picker.parentElement.dataset.disabled = "true";
+    assert((await adapter.configure({ ...options, effort: "max" })).effort === "max", "does not treat a disabled wrapper as a disabled native control");
+    delete picker.parentElement.dataset.disabled;
+    const other = menu.querySelector("[data-model-id]").cloneNode(true);
+    menu.append(other);
+    picker.dataset.selectedModel = "different-manual-selection";
+    assert(await reject(() => adapter.configure({ ...options, model: "provider-b" }), "UI_CHANGED"), "ambiguity cannot trigger a fallback");
+    other.remove();
+    assert(adapter.read(options).model === "different-manual-selection", "observes the manual setting change rather than cached previous options");
+    const expand = document.createElement("button");
+    expand.dataset.modelPickerViewToggle = "true";
+    menu.append(expand);
+    const advanced = menu.querySelector("[data-model-id]").cloneNode(true);
+    advanced.dataset.modelId = "advanced-model";
+    advanced.addEventListener("click", () => {
+      picker.dataset.selectedModel = "advanced-model";
+      menu.hidden = true;
+    });
+    expand.addEventListener("click", () => setTimeout(() => menu.append(advanced), 80));
+    assert((await adapter.configure({ ...options, model: "advanced-model" })).model === "advanced-model", "waits for options loaded by the native menu expansion");
+    expand.remove();
+    advanced.remove();
+    const visit = picker.closest('main');
+    const changed = () => { visit.dataset.railHomeVisit = "replacement"; };
+    picker.addEventListener("click", changed, { once: true });
+    assert(await reject(() => adapter.configure({ ...options, model: "provider-b" }), "UI_CHANGED"), "pauses when the active conversation is replaced during selection");
+    delete picker.dataset.selectedReasoningEffort;
+    assert(adapter.read(options).status === "UI_CHANGED", "fails closed when the UI cannot prove the selected Thinking level");
+    result.dataset.state = "passed";
+    result.textContent = JSON.stringify(checks);
+  })().catch(error => {
+    result.dataset.state = "failed";
+    result.textContent = error.message;
+  });
+</script>

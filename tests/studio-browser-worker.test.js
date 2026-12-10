@@ -1,0 +1,293 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const vm = require("node:vm");
+
+const root = join(__dirname, "..");
+const extensionId = "studio-worker-fixture";
+const defaultUrl = "https://chatgpt.com/c/worker-source";
+const alarmName = "orchestrator.resume";
+const clone = value => structuredClone(value);
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function packagedSources() {
+  // Evaluate the real package declarations without building React assets or loading esbuild.
+  // Every import and injected file must resolve through this production package map.
+  const builder = readFileSync(join(root, "scripts/package-orchestrator.mjs"), "utf8");
+  const declarations = builder.match(/^const visualOutput[\s\S]+?(?=^export async function buildVisualAssets)/m)?.[0];
+  assert.ok(declarations, "package declarations are available to the VM package loader");
+  const entries = vm.runInNewContext(declarations.replace("export const packageEntries", "const packageEntries") + "\npackageEntries;");
+  return new Map(entries.map(([source, destination]) => [destination, join(root, source)]));
+}
+
+// VM integration only: the actual launch, Store, Core, Pipeline, Runner and Worker execute.
+// Chrome APIs, the host lock/timer facilities and the page's Chrome scripting boundary are fixtures.
+function fixture({ omittedFiles = [], url = defaultUrl } = {}) {
+  const sources = packagedSources();
+  for (const file of omittedFiles) sources.delete(file);
+  const imports = [], injections = [], sent = [], errors = [], timers = new Map(), alarms = new Map();
+  const local = {}, session = {}, pages = new Map(), observations = new Map(), locks = new Map();
+  const hooks = {};
+  let nextTimer = 0, nextTab = 10;
+  const tabs = new Map([[1, { id: 1, url, title: "Fixture chat", active: true, status: "complete", documentId: "document-1" }]]);
+  const event = () => ({ listeners: [], addListener(callback) { this.listeners.push(callback); },
+    emit(...args) { for (const callback of this.listeners) callback(...args); } });
+  const onMessage = event(), onAlarm = event(), onUpdated = event();
+  const storage = values => ({
+    get(keys, callback) {
+      const selected = typeof keys === "string" ? { [keys]: values[keys] } :
+        Array.isArray(keys) ? Object.fromEntries(keys.map(key => [key, values[key]])) : { ...values };
+      const result = clone(selected);
+      if (callback) queueMicrotask(() => callback(result));
+      return Promise.resolve(result);
+    },
+    set(items, callback) {
+      Object.assign(values, clone(items));
+      if (callback) queueMicrotask(callback);
+      return Promise.resolve();
+    }
+  });
+  const senderFor = tab => ({ id: extensionId, url: tab.url, tab: { id: tab.id }, documentId: tab.documentId });
+  const studioSender = { id: extensionId, url: `chrome-extension://${extensionId}/index.html` };
+  function message(value, sender = studioSender) {
+    return new Promise((resolve, reject) => {
+      try {
+        let handled = false;
+        for (const listener of onMessage.listeners) {
+          if (listener(clone(value), clone(sender), result => resolve(clone(result))) === true) handled = true;
+        }
+        if (!handled) resolve(undefined);
+      } catch (error) { reject(error); }
+    });
+  }
+  const source = file => {
+    const path = sources.get(file);
+    if (!path) throw new Error(`Not packaged: ${file}`);
+    return readFileSync(path, "utf8");
+  };
+  const chrome = {
+    runtime: { id: extensionId, getURL: file => `chrome-extension://${extensionId}/${file}`,
+      onMessage, onStartup: event(), onInstalled: event(), openOptionsPage: async () => {} },
+    action: { onClicked: event() },
+    storage: { local: storage(local), session: storage(session), onChanged: event() },
+    alarms: { onAlarm, get: async name => clone(alarms.get(name)),
+      create: async (name, settings) => { alarms.set(name, { name, ...settings }); } },
+    tabs: { onUpdated,
+      get: async id => { if (!tabs.has(id)) throw new Error("Tab closed"); return clone(tabs.get(id)); },
+      query: async () => [...tabs.values()].filter(tab => tab.url.startsWith("https://chatgpt.com/")).map(clone),
+      create: async properties => {
+        const id = ++nextTab;
+        const tab = { ...properties, id, status: "complete", documentId: `document-${id}` };
+        tabs.set(id, tab);
+        return clone(tab);
+      },
+      reload: async id => {
+        const tab = tabs.get(id);
+        tab.documentId += "-reloaded";
+        pages.delete(id);
+        onUpdated.emit(id, { status: "complete" }, clone(tab));
+      }
+    },
+    scripting: { executeScript: async details => {
+      const tab = tabs.get(details.target.tabId);
+      if (!tab || details.target.documentIds && !details.target.documentIds.includes(tab.documentId)) throw new Error("Target document is no longer present");
+      injections.push(clone({ target: details.target, files: details.files, args: details.args }));
+      let page = pages.get(tab.id);
+      if (!page) {
+        page = vm.createContext({ URL, console, Date });
+        pages.set(tab.id, page);
+      }
+      if (details.files) {
+        for (const file of details.files) vm.runInContext(source(file), page, { filename: file });
+        assert.equal(typeof page.YOLOStudioPage?.send, "function", "the injected package establishes its public page protocol");
+        // These are responses at the Chrome scripting boundary, not a browser/DOM simulation.
+        page.YOLOStudioPage = {
+          prepare: async job => {
+            const result = await hooks.prepare?.(clone(job), clone(tab));
+            return result ?? { status: "READY", model: job.expected.model || "fixture-model",
+              effort: job.expected.effort || "high", observedAt: Date.now() };
+          },
+          send: async job => {
+            await hooks.beforeSend?.(clone(job), clone(tab));
+            const authorization = await message({ type: "studio/authorize", ticket: job.ticket, url: job.url }, senderFor(tab));
+            if (!authorization?.allowed) return { outcome: "NOT_SENT", proof: "Page boundary received no authorization" };
+            if (job.kind === "HANDOFF") {
+              const project = job.projectUrl && new URL(job.projectUrl).pathname.replace(/\/project$/, "");
+              tab.url = `https://chatgpt.com${project || ""}/c/replacement-${tab.id}`;
+            }
+            sent.push({ ...clone(job), observedUrl: tab.url });
+            return { outcome: "SENT", proof: "Fixture matching user turn", url: tab.url };
+          },
+          observe: async job => {
+            const delivered = sent.some(entry => entry.ticket === job.ticket && entry.observedUrl === tab.url);
+            return { status: job.kind === "HANDOFF" && delivered ? "ANSWERED" : "THINKING", delivered,
+              ...(job.kind === "HANDOFF" && delivered && { text: "BINDUNG_BEREIT" }),
+              observedAt: Date.now(), url: tab.url, proof: tab.url, ...clone(observations.get(job.ticket) ?? {}) };
+          }
+        };
+        return [{ documentId: tab.documentId }];
+      }
+      page.argumentsFromChrome = clone(details.args);
+      const result = await vm.runInContext(`(${details.func.toString()})(...argumentsFromChrome)`, page);
+      return [{ documentId: tab.documentId, result: clone(result) }];
+    } }
+  };
+  const context = vm.createContext({ URL, console: { ...console, error: (...args) => errors.push(args.join(" ")) },
+    Date, chrome, structuredClone,
+    navigator: { locks: { request(name, operation) {
+      const pending = (locks.get(name) || Promise.resolve()).then(operation, operation);
+      locks.set(name, pending.catch(() => {}));
+      return pending;
+    } } },
+    setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
+    clearTimeout: id => timers.delete(id)
+  });
+  context.importScripts = (...files) => {
+    for (const file of files) { imports.push(file); vm.runInContext(source(file), context, { filename: file }); }
+  };
+  const manifest = JSON.parse(source("manifest.json"));
+  vm.runInContext(source(manifest.background.service_worker), context, { filename: manifest.background.service_worker });
+  async function drain() {
+    for (let count = 0; count < 10; count++) {
+      await flush();
+      const pending = [...timers].find(([, timer]) => timer.delay === 200);
+      if (!pending) return;
+      timers.delete(pending[0]);
+      await pending[1].callback();
+    }
+    throw new Error("Worker failed to become idle after ten scheduled ticks");
+  }
+  const run = (type, fields = {}) => context.YOLOOrchestratorStore.run({ type: `pipeline/${type}`, pipelineId: "worker", confirmed: true, ...clone(fields) });
+  return { imports, injections, sent, errors, hooks, alarms, tabs, message, senderFor, drain, run,
+    state: async () => clone((await context.YOLOOrchestratorStore.run({ type: "read" })).state),
+    runtime: async () => (await message({ type: "studio/status" })).runtime,
+    pulse: async () => { onAlarm.emit({ name: alarmName }); await drain(); },
+    observe: (ticket, value) => observations.set(ticket, clone(value)),
+    add: async (plan = {}) => run("add", { plan: { id: "worker", agents: [{ id: "author", url, budget: 6 }],
+      steps: [{ id: "task", agent: "author", prompt: "Complete the worker task" }], ...plan } }) };
+}
+
+test("VM packaged worker imports its real dependencies and dispatches through the bound document", async () => {
+  const h = fixture();
+  await h.add();
+  assert.equal((await h.message({ type: "studio/start", pipelineId: "worker" })).ok, true);
+  await h.drain();
+  assert.equal(h.sent.length, 1);
+  assert.match(h.sent[0].text, /Complete the worker task/);
+  assert.equal(h.sent[0].url, defaultUrl);
+  assert.equal(h.alarms.get(alarmName).periodInMinutes, 0.5);
+  const calls = h.injections.filter(entry => entry.args);
+  assert.deepEqual(calls.map(entry => entry.args[0]), ["prepare", "send"]);
+  assert.ok(calls.every(entry => entry.target.tabId === 1 && entry.target.documentIds?.[0] === "document-1"));
+  await h.pulse();
+  assert.equal(h.sent.length, 1, "alarm wakeups observe the existing ticket instead of resending");
+  const pipeline = (await h.state()).pipelines[0];
+  assert.equal(pipeline.runs.task.status, "WORKING");
+  assert.equal(pipeline.agents.author.used, 1);
+  assert.deepEqual(h.errors, []);
+});
+
+test("VM package loading rejects absent worker imports and absent page injection dependencies", async () => {
+  assert.throws(() => fixture({ omittedFiles: ["browser-binding.js"] }), /Not packaged: browser-binding\.js/);
+  const h = fixture({ omittedFiles: ["platforms.js"] });
+  await h.add();
+  await h.message({ type: "studio/start", pipelineId: "worker" });
+  await h.drain();
+  assert.equal(h.sent.length, 0);
+  const jobs = Object.values((await h.runtime()).jobs);
+  assert.equal(jobs.length, 1);
+  assert.match(jobs[0].issue, /Not packaged: platforms\.js/);
+  assert.equal((await h.state()).pipelines[0].runs.task.status, "RESERVED");
+});
+
+test("VM worker authorizes only the live ticket, extension, tab, document and target route", async () => {
+  const h = fixture(), entered = deferred(), release = deferred();
+  h.hooks.beforeSend = async () => { entered.resolve(); await release.promise; };
+  await h.add();
+  await h.message({ type: "studio/start", pipelineId: "worker" });
+  const pending = h.drain();
+  try {
+    await entered.promise;
+    const [job] = Object.values((await h.runtime()).jobs);
+    const sender = h.senderFor(h.tabs.get(job.tabId));
+    const request = { type: "studio/authorize", ticket: job.ticket, url: job.url };
+    assert.equal((await h.message(request, sender)).allowed, true);
+    for (const altered of [
+      { ...sender, id: "another-extension" }, { ...sender, tab: { id: 999 } },
+      { ...sender, documentId: undefined }, { ...sender, documentId: "retired-document" },
+      { ...sender, url: "https://chatgpt.com/c/other" }, { ...sender, url: "https://example.com/c/worker-source" }
+    ]) assert.equal((await h.message(request, altered)).allowed, false);
+    assert.equal((await h.message({ ...request, url: "https://chatgpt.com/c/other" }, sender)).allowed, false);
+    assert.deepEqual(await h.message({ ...request, ticket: "retired-ticket" }, sender), { allowed: false, stop: true });
+    assert.equal((await h.message({ type: "studio/pause", pipelineId: "worker" }, sender)).ok, false);
+    assert.equal((await h.message({ type: "studio/changed", ticket: job.ticket }, { ...sender, documentId: "retired-document" })).allowed, false);
+  } finally { release.resolve(); await pending; }
+  assert.equal(h.sent.length, 1, "valid authorization still permits the intended message");
+});
+
+test("VM manual Core pause revokes a pending worker send even while browser runtime remains enabled", async () => {
+  const h = fixture(), entered = deferred(), release = deferred();
+  h.hooks.beforeSend = async () => { entered.resolve(); await release.promise; };
+  await h.add();
+  await h.message({ type: "studio/start", pipelineId: "worker" });
+  const pending = h.drain();
+  try {
+    await entered.promise;
+    const [job] = Object.values((await h.runtime()).jobs);
+    await h.run("control", { status: "PAUSED" });
+    assert.equal((await h.runtime()).pipelines.worker.enabled, true);
+    const sender = h.senderFor(h.tabs.get(job.tabId));
+    assert.equal((await h.message({ type: "studio/authorize", ticket: job.ticket, url: job.url }, sender)).allowed, false);
+  } finally { release.resolve(); await pending; }
+  await h.pulse();
+  assert.equal(h.sent.length, 0);
+  assert.equal((await h.state()).pipelines[0].status, "PAUSED");
+  assert.equal((await h.state()).pipelines[0].agents.author.used, 1);
+});
+
+test("VM bootstrap authorization stays in its project and binds a distinct replacement before continuation", async () => {
+  const project = "g-p-0123456789abcdef0123456789abcdef";
+  const projectUrl = `https://chatgpt.com/g/${project}/project`;
+  const url = `https://chatgpt.com/g/${project}-named/c/source`;
+  const h = fixture({ url }), entered = deferred(), release = deferred();
+  await h.add({ projectUrl, reference: "https://chatgpt.com/space/page_checkpoint" });
+  await h.message({ type: "studio/start", pipelineId: "worker", options: { autoHandoff: true } });
+  await h.drain();
+  const original = h.sent[0];
+  assert.ok(original, "the original work was submitted before the context failure");
+  h.observe(original.ticket, { status: "CONTEXT" });
+  h.hooks.beforeSend = async job => { if (job.kind === "HANDOFF") { entered.resolve(); await release.promise; } };
+  const pending = h.pulse();
+  try {
+    await entered.promise;
+    const job = Object.values((await h.runtime()).jobs).find(entry => entry.kind === "HANDOFF");
+    assert.equal(job.url, projectUrl);
+    const sender = h.senderFor(h.tabs.get(job.tabId));
+    const request = { type: "studio/authorize", ticket: job.ticket, url: job.url };
+    assert.equal((await h.message(request, sender)).allowed, true);
+    for (const route of ["https://chatgpt.com/", "https://chatgpt.com/c/replacement",
+      "https://chatgpt.com/g/g-p-other/c/replacement", url, `https://chatgpt.com/g/${project}/c/source`]) {
+      assert.equal((await h.message(request, { ...sender, url: route })).allowed, false, route);
+    }
+    assert.equal((await h.message(request, { ...sender, url: `https://chatgpt.com/g/${project}-renamed/c/replacement` })).allowed, true);
+  } finally { release.resolve(); await pending; }
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[1].kind, "HANDOFF");
+  await h.pulse();
+  const pipeline = (await h.state()).pipelines[0];
+  assert.equal(pipeline.agents.author.generation, 2);
+  assert.equal(pipeline.plan.agents[0].url, h.sent[1].observedUrl);
+  assert.equal(h.sent.length, 3);
+  assert.equal(h.sent[2].url, h.sent[1].observedUrl);
+  assert.match(h.sent[2].text, /page_checkpoint/);
+  assert.equal(pipeline.agents.author.used, 3);
+});

@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Universal Visual Workflow Studio</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="visual-workflow.css">
+  <script defer src="config.js"></script>
+  <script defer src="shared.js"></script>
+  <script defer src="lifecycle.js"></script>
+  <script defer src="preferences.js"></script>
+  <script defer src="pipeline.js"></script>
+  <script defer src="core.js"></script>
+  <script defer src="store.js"></script>
+  <script defer src="ui.js"></script>
+  <script defer src="visual-workflow.js"></script>
+  <script defer src="workflows-ui.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="product"><span class="product-mark" aria-hidden="true"></span> Universal Visual Workflow Studio</span>
+      <button id="studio-theme" class="button studio-icon" type="button" aria-label="Farbschema wechseln" title="Farbschema wechseln">◐</button>
+    </div>
+  </header>
+  <main>
+    <section class="workspace workflow-board" aria-labelledby="pipeline-heading">
+      <div class="workspace-header">
+        <div>
+          <h1 id="pipeline-heading">Abläufe</h1>
+        </div>
+        <button id="pipeline-new" class="button" type="button">Neuer Ablauf</button>
+      </div>
+      <div class="role-detail">
+        <p id="pipeline-feedback" class="feedback" role="status" aria-live="polite"></p>
+        <div id="pipeline-overview" class="studio-overview" hidden>
+          <label>Ablauf<select id="pipeline-select"></select></label>
+          <p id="pipeline-status" class="minimal"></p>
+          <div class="actions">
+            <button id="pipeline-auto" class="button primary" type="button">Automatik starten</button>
+            <span id="pipeline-runtime-status" class="minimal" role="status"></span>
+            <details><summary>Automatik-Einstellungen</summary>
+              <label class="check"><input id="pipeline-auto-handoff" type="checkbox" checked> Chatwechsel mit geprüftem Checkpoint</label>
+              <label>Planänderungen aus diesem Chat übernehmen<select id="pipeline-supervisor"><option value="">Keine automatische Planänderung</option></select></label>
+            </details>
+          </div>
+          <form id="pipeline-control" class="actions">
+            <label>Geltungsbereich<select name="scope"></select></label>
+            <label class="check"><input type="checkbox" name="confirmed" required> Änderung bestätigen</label>
+            <button class="button" type="submit" value="READY">Fortsetzen</button>
+            <button class="button" type="submit" value="PAUSED">Pausieren</button>
+            <button class="button" type="submit" value="STOPPED">Stoppen</button>
+          </form>
+        </div>
+        <div class="studio-grid">
+          <div id="visual-workflow"></div>
+          <aside id="studio-inspector" aria-label="Inspektor" hidden>
+            <div id="studio-inspector-edit"></div>
+        <form id="pipeline-reserve-batch" class="panel" hidden>
+          <label>Mehrere bereite Schritte auswählen<select name="steps" multiple size="3" required></select></label>
+          <label class="check"><input type="checkbox" name="confirmed" required> Ausgewählte Schritte gemeinsam reservieren</label>
+          <div><button type="submit" class="button">Entwürfe gemeinsam vorbereiten</button></div>
+        </form>
+        <section id="pipeline-step-detail" class="panel" aria-labelledby="pipeline-step-heading" hidden>
+          <div class="section-header">
+            <div>
+              <h3 id="pipeline-step-heading"></h3>
+              <p id="pipeline-step-status" class="minimal"></p>
+            </div>
+            <div class="links"><a id="pipeline-chat" target="_blank" rel="noopener noreferrer" hidden>Gebundenen Chat öffnen ↗</a></div>
+          </div>
+          <form id="pipeline-reserve" class="actions" hidden>
+            <label class="check"><input type="checkbox" name="confirmed" required> Diesen Schritt reservieren</label>
+            <button type="submit" class="button primary">Entwurf vorbereiten</button>
+          </form>
+          <form id="pipeline-begin" class="panel" hidden>
+            <h4>Modell und Thinking-Stufe prüfen</h4>
+            <p id="pipeline-expectation" class="minimal"></p>
+            <p id="pipeline-picker-status" class="minimal" role="status">Für einen Abgleich das Studio-Symbol im geöffneten Zielchat anklicken.</p>
+            <div><button id="pipeline-picker-use" class="button" type="button" hidden>Aus dem Chat übernehmen</button></div>
+            <label>Aktuell sichtbare Chatadresse<input type="url" name="url" autocomplete="off" required></label>
+            <label>Tatsächlich sichtbares Modell<input name="model" autocomplete="off" required></label>
+            <label>Tatsächlich sichtbare Thinking-Stufe<input name="effort" autocomplete="off" required></label>
+            <label class="check"><input type="checkbox" name="preferredUnavailable"> Bevorzugte Option fehlt im sichtbaren Menü</label>
+            <label class="check"><input type="checkbox" name="confirmed" required> Der gebundene Chat ist verfügbar und sein Eingabefeld ist leer. Ich habe Modell und Thinking-Stufe jetzt am Chat geprüft.</label>
+            <div><button type="submit" class="button primary">Geprüften Entwurf freigeben</button></div>
+          </form>
+          <section id="pipeline-copy-panel" class="panel" hidden>
+            <pre id="pipeline-draft" aria-label="Freigegebener Zustellentwurf"></pre>
+            <p class="minimal">Kopiere den Entwurf innerhalb von 15 Sekunden. Prüfe Modell und Thinking-Stufe erneut unmittelbar vor dem Senden im gebundenen Chat.</p>
+            <div><button id="pipeline-copy" class="button primary" type="button">Entwurf einmal kopieren</button></div>
+          </section>
+          <form id="pipeline-delivery" class="panel" hidden>
+            <h4>Zustellung klären</h4>
+            <p class="minimal">Ist die Zustellung unklar, prüfe die genaue Nachricht im gebundenen Chat vor einem weiteren Versuch.</p>
+            <label>Nachweis für gesendet oder nicht gesendet<input name="proof" autocomplete="off"></label>
+            <label class="check"><input name="confirmed" type="checkbox" required> Ich habe die Zustellung am gebundenen Chat geprüft.</label>
+            <div class="actions">
+              <button type="submit" value="SENT" class="button">Gesendet</button>
+              <button type="submit" value="NOT_SENT" class="button">Nicht gesendet</button>
+              <button type="submit" value="UNKNOWN" class="button">Unklar</button>
+            </div>
+          </form>
+          <form id="pipeline-result" class="panel" hidden>
+            <h4>Fachliches Ergebnis bestätigen</h4>
+            <label>Nachweis oder Space-Referenz<input name="proof" autocomplete="off" required></label>
+            <details id="pipeline-result-output">
+              <summary>Ergebnis an Folgeschritte übergeben</summary>
+            </details>
+            <label class="check"><input name="confirmed" type="checkbox" required> Ich habe dieses Ergebnis oder die Freigabe geprüft.</label>
+            <div class="actions">
+              <button type="submit" value="SUCCESS" class="button">Erfolg</button>
+              <button type="submit" value="FAILURE" class="button">Fachlich fehlgeschlagen</button>
+              <button type="submit" value="TECHNICAL_FAILURE" class="button">Technisch fehlgeschlagen</button>
+              <button type="submit" value="BLOCKED" class="button">Blockiert</button>
+              <button type="submit" value="APPROVAL" class="button">Freigabe erteilt</button>
+            </div>
+          </form>
+        </section>
+        <details id="pipeline-admin" class="rollover" hidden>
+          <summary>Ereignisse, Checkpoints und frühere Pläne</summary>
+          <form id="pipeline-watch" class="panel">
+            <label>Aktueller technischer Zustand
+              <select name="status" required>
+                <option value="">Beobachtung auswählen</option>
+                <option value="THINKING">Denkt</option>
+                <option value="GENERATING">Antwortet</option>
+                <option value="ANSWERED">Antwort vollständig</option>
+                <option value="EMPTY">Antwort leer</option>
+                <option value="TRUNCATED">Antwort unvollständig</option>
+                <option value="HUNG">Reagiert nicht</option>
+                <option value="DISCONNECTED">Verbindung unterbrochen</option>
+                <option value="LOGIN">Anmeldung erforderlich</option>
+                <option value="LIMIT">Plattformlimit</option>
+                <option value="UNSUPPORTED">Oberfläche nicht prüfbar</option>
+                <option value="DRAFT">Manueller Entwurf vorhanden</option>
+                <option value="IDLE">Verfügbar</option>
+                <option value="INTERRUPTED">Unterbrochen</option>
+                <option value="CONTEXT">Kontextübergabe erforderlich</option>
+                <option value="UNUSABLE">Chat nach geprüfter Wiederherstellung unbrauchbar</option>
+              </select>
+            </label>
+            <label>Nachweis oder Space-Referenz<input name="proof" maxlength="512" autocomplete="off"></label>
+            <details id="pipeline-watch-output" hidden>
+              <summary>Antwort an Folgeschritte übergeben</summary>
+            </details>
+            <fieldset id="pipeline-quiet" hidden>
+              <legend>Geprüfter Stillstand</legend>
+              <label>Seit Sekunden ohne Aktivität<input type="number" name="quietSeconds" min="60" step="1"></label>
+              <label class="check"><input name="safeToReload" type="checkbox"> Seite vollständig geladen, Eingabefeld leer, Antwort läuft nicht</label>
+            </fieldset>
+            <label class="check"><input name="confirmed" type="checkbox" required> Beobachtung des ausgewählten Schritts bestätigen</label>
+            <div><button class="button" type="submit">Zustand dokumentieren</button></div>
+          </form>
+          <form id="pipeline-event" class="panel">
+            <label>Bestätigtes Ereignis<input name="event" autocomplete="off" required></label>
+            <label class="check"><input name="confirmed" type="checkbox" required> Das Ereignis ist eingetreten.</label>
+            <div><button class="button" type="submit">Ereignis festhalten</button></div>
+          </form>
+          <form id="pipeline-handoff" class="panel">
+            <label>Stabile Adresse des Ersatzchats<input type="url" name="url" autocomplete="off" required></label>
+            <label>Verifizierter Checkpoint als JSON<textarea name="checkpoint" rows="4" spellcheck="false" required></textarea></label>
+            <p class="minimal">Felder im Checkpoint sind <code>step</code>, <code>generation</code>, <code>ticket</code> und <code>reference</code>.</p>
+            <label class="check"><input name="confirmed" type="checkbox" required> Ich habe Checkpoint und Projektzugehörigkeit geprüft.</label>
+            <div><button class="button" type="submit">Ausgewählten Schritt übergeben</button></div>
+          </form>
+          <form id="pipeline-rollback" class="panel">
+            <label class="check"><input name="confirmed" type="checkbox" required> Zuletzt gespeicherte frühere Ausführungsstruktur wiederherstellen</label>
+            <div><button class="button" type="submit">Revision wiederherstellen</button></div>
+          </form>
+        </details>
+          </aside>
+        </div>
+        <details class="studio-advanced">
+          <summary>Import, Export und Diagnose</summary>
+          <div class="actions">
+            <button id="pipeline-open-plan" class="button" type="button">Ablauf importieren</button>
+            <button id="pipeline-edit" class="button" type="button">Plan als JSON bearbeiten</button>
+            <button id="pipeline-backup" class="button" type="button">Arbeitsstand exportieren</button>
+            <button id="pipeline-template" class="button" type="button">Ablaufvorlage exportieren</button>
+          </div>
+          <p id="pipeline-metrics" class="minimal"></p>
+          <details class="rollover">
+            <summary>Globale Vorgaben für Modell und Thinking</summary>
+            <form id="pipeline-preferences" class="panel">
+              <label>Standardmodell<input name="model" autocomplete="off"></label>
+              <label>Thinking-Standard<input name="effort" autocomplete="off"></label>
+              <label>Freigegebenes Alternativmodell<input name="fallbackModel" autocomplete="off"></label>
+              <label>Freigegebene alternative Thinking-Stufe<input name="fallbackEffort" autocomplete="off"></label>
+              <label>Verbindliches Nutzermodell<input name="lockedModel" autocomplete="off"></label>
+              <label>Verbindliche Nutzervorgabe für Thinking<input name="lockedEffort" autocomplete="off"></label>
+              <label class="check"><input type="checkbox" name="confirmed" required> Diese Vorgaben und Alternativen ausdrücklich freigeben</label>
+              <div><button type="submit" class="button">Vorgaben speichern</button></div>
+            </form>
+          </details>
+          <section id="pipeline-steps" aria-labelledby="pipeline-steps-heading" hidden>
+            <h2 id="pipeline-steps-heading" class="section-title">Schrittliste</h2>
+            <ul id="pipeline-step-list" class="role-list"></ul>
+          </section>
+        </details>
+      </div>
+    </section>
+    <details class="studio-advanced studio-legacy">
+    <summary>Bestehende Space-Projekte</summary>
+    <div class="intro">
+      <div>
+        <h2>Space-Projektsteuerung</h2>
+        <p>Rollen binden, Aufträge vorbereiten und die Zustellung im Chat bestätigen.</p>
+      </div>
+      <div class="actions">
+        <button id="pause-all" class="button" type="button" disabled>Alle Rollen pausieren</button>
+        <button id="open-import" class="button primary" type="button" disabled>Projekt importieren</button>
+      </div>
+    </div>
+    <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
+    <div class="board">
+      <aside class="projects" aria-labelledby="projects-heading">
+        <h2 id="projects-heading">Projekte</h2>
+        <ul id="project-list" class="project-list"></ul>
+        <p id="no-projects" class="minimal" hidden>Keine Projekte importiert</p>
+      </aside>
+
+      <section id="workspace" class="workspace" aria-labelledby="project-title" hidden>
+        <div class="workspace-header">
+          <h2 id="project-title"></h2>
+          <div class="links">
+            <a id="open-project">Projekt ↗</a>
+            <a id="open-supervisor">R07-Aufträge ↗</a>
+            <a id="open-master">Masterplan ↗</a>
+          </div>
+        </div>
+        <section class="roles" aria-labelledby="roles-heading">
+          <h3 id="roles-heading" class="section-title">Rollen</h3>
+          <ul id="role-list" class="role-list"></ul>
+        </section>
+
+        <section id="role-detail" class="role-detail" aria-labelledby="role-title" hidden>
+          <div class="section-header">
+            <div>
+              <h3 id="role-title" tabindex="-1"></h3>
+              <p id="role-meta" class="minimal"></p>
+              <p id="checkpoint-state" class="minimal" hidden></p>
+            </div>
+            <div class="links">
+              <a id="open-page">Fachseite ↗</a>
+              <a id="open-chat">Gebundener Chat ↗</a>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" class="button" id="pause-role">Rolle pausieren</button>
+            <button type="button" class="button" id="stop-role">Rolle stoppen</button>
+          </div>
+          <p id="role-feedback" class="feedback" role="status"></p>
+
+          <form id="bind-form" class="panel">
+            <h4>Projektchat binden</h4>
+            <label>Stabile Chat-URL
+              <input name="conversationUrl" type="url" autocomplete="off" required>
+            </label>
+            <label class="check">
+              <input name="confirmed" type="checkbox" required>
+              Ich habe im Projekt geprüft, dass dieser Chat zu dieser Rolle gehört.
+            </label>
+            <div><button class="button primary" type="submit">Chat binden</button></div>
+          </form>
+
+          <form id="resume-form" class="panel">
+            <h4>Rolle aktivieren</h4>
+            <label class="check">
+              <input name="confirmed" type="checkbox" required>
+              Ich habe Projekt, Rollenzuordnung, Space-Zugriff und Freigabe geprüft. Der Chat ist verfügbar und sein Eingabefeld ist leer.
+            </label>
+            <div><button class="button primary" type="submit">Rolle aktivieren</button></div>
+          </form>
+
+          <form id="prepare-form" class="panel">
+            <h4 id="prepare-heading">Auftrag vorbereiten</h4>
+            <label>Aktuell sichtbare Chat-URL
+              <input name="conversationUrl" type="url" autocomplete="off" required>
+            </label>
+            <div id="task-fields" class="task-fields">
+              <label>Space-Status
+                <select name="spaceState">
+                  <option value="">Kein neuer Auftrag</option>
+                  <option value="OPEN">OPEN · Veröffentlicht</option>
+                  <option value="RUNNING">RUNNING · In Arbeit</option>
+                  <option value="DELIVERED">DELIVERED · Geliefert</option>
+                  <option value="BLOCKED">BLOCKED · Blockiert</option>
+                  <option value="ACCEPTED">ACCEPTED · Abgenommen</option>
+                  <option value="SUPERSEDED">SUPERSEDED · Abgelöst</option>
+                </select>
+              </label>
+              <label>Aufgaben-ID
+                <input name="taskId" type="text" autocomplete="off" maxlength="67">
+              </label>
+              <label>Revision
+                <input name="revision" type="number" min="1" step="1" inputmode="numeric">
+              </label>
+            </div>
+            <label id="evidence-field">Evidenzschlüssel
+              <input name="evidenceKey" type="text" autocomplete="off" maxlength="128" aria-describedby="evidence-guidance">
+              <span id="evidence-guidance" class="minimal">Kurze Referenz auf den neuen Befund in Space oder auf die Ersteinrichtung.</span>
+            </label>
+            <label class="check">
+              <input name="confirmed" type="checkbox" required>
+              Ich habe Projekt, Rolle, Freigabe, Space-Zugriff und die letzte Quittung geprüft. Der Chat ist verfügbar und sein Eingabefeld ist leer.
+            </label>
+            <label id="space-confirmation" class="check" hidden>
+              <input name="spaceConfirmed" type="checkbox" disabled>
+              In Space ist genau dieser eine Auftrag für die Rolle offen. Den Stand des vorherigen Auftrags habe ich anhand der Quittung und Ergebnisse geklärt, sofern es einen gab.
+            </label>
+            <div><button class="button primary" type="submit">Entwurf vorbereiten</button></div>
+          </form>
+
+          <section id="pending-panel" class="panel" aria-labelledby="pending-heading" hidden>
+            <h4 id="pending-heading" tabindex="-1">Zustellung dokumentieren</h4>
+            <p id="pending-info" class="minimal"></p>
+            <p id="pending-guidance" class="minimal"></p>
+            <div id="draft-panel" hidden>
+              <pre id="draft-text" tabindex="0" aria-label="Zustellentwurf"></pre>
+              <form id="legacy-preflight" class="panel">
+                <h4>Modell und Thinking-Stufe prüfen</h4>
+                <label>Tatsächlich sichtbares Modell<input name="model" autocomplete="off" required></label>
+                <label>Tatsächlich sichtbare Thinking-Stufe<input name="effort" autocomplete="off" required></label>
+                <label class="check"><input type="checkbox" name="fallback"> Die bevorzugte Einstellung fehlt und eine freigegebene Alternative ist ausgewählt.</label>
+                <label class="check"><input type="checkbox" name="confirmed" required> Ich habe die sichtbaren Einstellungen geprüft. Der Chat ist verfügbar und sein Eingabefeld ist leer.</label>
+                <div><button id="copy-draft" class="button primary" type="submit">Entwurf kopieren</button></div>
+              </form>
+            </div>
+            <div class="actions">
+              <button class="button" type="button" data-outcome="SENT">Gesendet</button>
+              <button class="button" type="button" data-outcome="NOT_SENT">Nicht gesendet</button>
+              <button class="button" type="button" data-outcome="UNKNOWN">Zustellung unklar</button>
+            </div>
+          </section>
+
+          <form id="receipt-form" class="panel" hidden>
+            <h4>Letzte Space-Quittung bestätigen</h4>
+            <p id="receipt-tuple" class="minimal"></p>
+            <label>Bestätigter Space-Status
+              <select name="spaceState" required>
+                <option value="">Status auswählen</option>
+                <option value="DELIVERED">DELIVERED · Geliefert</option>
+                <option value="ACCEPTED">ACCEPTED · Abgenommen</option>
+                <option value="SUPERSEDED">SUPERSEDED · Abgelöst</option>
+              </select>
+            </label>
+            <label class="check">
+              <input type="checkbox" name="confirmed" required>
+              Ich habe die Quittung für genau diesen Auftrag, diese Generation und diese Revision in Space geprüft.
+            </label>
+            <div><button type="submit" class="button">Quittung speichern</button></div>
+          </form>
+
+          <details id="rollover-panel" class="rollover">
+            <summary>In einen neuen Projektchat wechseln</summary>
+            <form id="rollover-form" class="panel">
+              <p class="minimal">Sichere die letzte verifizierte Quittung in Space. Übernimm daraus den Checkpoint und prüfe den Fortsetzungsentwurf.</p>
+              <label>Checkpoint als JSON
+                <textarea name="checkpoint" rows="7" required spellcheck="false" aria-describedby="checkpoint-guidance"></textarea>
+              </label>
+              <p id="checkpoint-guidance" class="minimal">Felder <code>project_url</code>, <code>role</code>, <code>generation</code>, <code>task_id</code>, <code>revision</code>, <code>state</code>, <code>page_url</code>. Wenn keine Aufgabe offen ist, können Aufgaben-ID und Revision <code>null</code> sein.</p>
+              <div><button class="button" type="submit">Fortsetzungsentwurf prüfen</button></div>
+            </form>
+            <form id="replace-form" class="panel" hidden>
+              <h4>Fortsetzungsentwurf</h4>
+              <pre id="rollover-text" tabindex="0" aria-label="Vorschau des Fortsetzungsentwurfs"></pre>
+              <label>Stabile URL des neuen Chats
+                <input name="conversationUrl" type="url" autocomplete="off" required>
+              </label>
+              <label class="check">
+                <input name="confirmed" type="checkbox" required>
+                Der neue Chat wurde im selben Projekt angelegt und sein Eingabefeld ist leer. Ich habe den Checkpoint und die neue Generation mit R07 abgeglichen.
+              </label>
+              <div><button class="button primary" type="submit">An neuen Chat binden</button></div>
+            </form>
+          </details>
+        </section>
+      </section>
+
+      <section id="empty" class="empty" aria-labelledby="empty-heading" hidden>
+        <h2 id="empty-heading">Erstes Projekt einrichten</h2>
+        <p>Importiere die Projekt- und Space-Links mit den Rollen und ihren Budgets. Weise anschließend jeder Rolle ihren Chat zu.</p>
+      </section>
+    </div>
+    </details>
+  </main>
+  <dialog id="pipeline-plan-dialog" aria-labelledby="pipeline-plan-heading">
+    <form id="pipeline-plan" class="panel">
+      <h2 id="pipeline-plan-heading">Ablaufplan importieren</h2>
+      <label>JSON-Datei auswählen<input type="file" name="file" accept=".json,application/json"></label>
+      <label>Plan oder Sicherung als JSON<textarea name="plan" rows="10" spellcheck="false" required></textarea></label>
+      <label id="pipeline-plan-origin" hidden>Herkunft dieser Änderung
+        <select name="origin"><option value="MANUAL">Nutzeranweisung</option><option value="AI">KI-Vorschlag</option></select>
+      </label>
+      <p class="minimal">Ein Plan enthält <code>id</code>, <code>name</code>, <code>agents</code> und <code>steps</code>. Das Beispiel enthält eine Chatbindung und einen Schritt. Ersetze die Beispieladresse vor der Verwendung.</p>
+      <p id="pipeline-plan-feedback" class="feedback" role="status" aria-live="polite"></p>
+      <label class="check"><input name="confirmed" type="checkbox" required> Plan und Chatbindungen geprüft</label>
+      <div class="actions">
+        <button id="pipeline-close-plan" class="button" type="button">Schließen</button>
+        <button id="pipeline-example" class="button" type="button">Beispiel laden</button>
+        <button id="pipeline-add" class="button primary" type="submit" value="add">Importieren</button>
+        <button id="pipeline-preview" class="button" type="submit" value="preview" formnovalidate hidden>Änderungen prüfen</button>
+        <button id="pipeline-update" class="button primary" type="submit" value="update" hidden disabled>Änderungen übernehmen</button>
+        <button id="pipeline-restore" class="button" type="submit" value="restore">Sicherung einlesen</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="pipeline-backup-dialog" aria-labelledby="pipeline-backup-heading">
+    <form method="dialog" class="panel">
+      <h2 id="pipeline-backup-heading">Technischer Arbeitsstand</h2>
+      <label>Sicherung als JSON<textarea id="pipeline-backup-text" rows="12" readonly></textarea></label>
+      <div class="actions">
+        <button class="button" value="close">Schließen</button>
+        <button id="pipeline-download" class="button primary" type="button">Datei speichern</button>
+        <button id="pipeline-reuse-template" class="button" type="button" hidden>Vorlage im Import öffnen</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="import-dialog" aria-labelledby="import-heading">
+    <form id="import-form" class="panel">
+      <h2 id="import-heading">Projekt importieren</h2>
+      <label>Konfigurationsdatei auswählen
+        <input id="config-file" type="file" accept=".json,application/json">
+      </label>
+      <label>Konfiguration als JSON
+        <textarea name="configuration" rows="9" spellcheck="false" required></textarea>
+      </label>
+      <p class="minimal">Die Konfiguration enthält Projekt- und Space-Links, Rollen, Generationen und Budgets.</p>
+      <p id="import-feedback" class="feedback" role="status"></p>
+      <div class="actions">
+        <button id="close-import" class="button" type="button">Abbrechen</button>
+        <button class="button primary" type="submit">Projekt hinzufügen</button>
+      </div>
+    </form>
+  </dialog>
+  <template id="pipeline-output-fields">
+    <label>Kompaktes Ergebnis<textarea name="outputText" rows="2" maxlength="2000"></textarea></label>
+    <label>Space-Referenz des Ergebnisses<input name="outputReference" maxlength="512"></label>
+    <label>Ergebniswert für Folgepfade<input name="outputRoute" maxlength="120"></label>
+    <label data-output-targets hidden>Ergebnis auf Folgeschritte beschränken
+      <select name="outputTargets" multiple size="3"></select>
+      <small>Ohne Auswahl erhalten alle verknüpften Schritte das Ergebnis.</small>
+    </label>
+    <div data-output-variables></div>
+    <button type="button" class="button" data-add-output-variable>Ergebnisvariable hinzufügen</button>
+  </template>
+  <template id="pipeline-output-variable">
+    <div class="studio-output-variable">
+      <label>Name der Ergebnisvariable<input name="outputVariableName" maxlength="63"></label>
+      <label>Wert<input name="outputVariableValue" maxlength="512"></label>
+      <button type="button" class="button" aria-label="Ergebnisvariable entfernen" data-remove-output-variable>×</button>
+    </div>
+  </template>
+</body>
+</html>

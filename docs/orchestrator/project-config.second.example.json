@@ -1,0 +1,40 @@
+{
+  "label": "Synthetisches Zweitprojekt – Dokumentprüfung",
+  "project_url": "https://chatgpt.com/g/g-p-00000000000000000000000000000002/project",
+  "supervisor_page_url": "https://chatgpt.com/space/page_00000000000000000000000000000021",
+  "master_page_url": "https://chatgpt.com/space/page_00000000000000000000000000000022",
+  "roles": [
+    {
+      "role": "R07",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000021",
+      "generation": 1,
+      "scope": "SUPERVISE",
+      "conversation_url": null,
+      "budget": 3
+    },
+    {
+      "role": "R00",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000022",
+      "generation": 1,
+      "scope": "INTEGRATE_ONLY",
+      "conversation_url": null,
+      "budget": 3
+    },
+    {
+      "role": "R04",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000023",
+      "generation": 1,
+      "scope": "PREPARE_ONLY",
+      "conversation_url": null,
+      "budget": 3
+    },
+    {
+      "role": "R06",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000024",
+      "generation": 1,
+      "scope": "PREPARE_ONLY",
+      "conversation_url": null,
+      "budget": 3
+    }
+  ]
+}

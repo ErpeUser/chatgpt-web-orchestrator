@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>YOLO</title>
+    <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-header">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">Y</span>
+          <div class="brand-copy">
+            <div class="brand-row">
+              <h1>YOLO</h1>
+              <span id="status" class="status-badge" role="status">Loading</span>
+            </div>
+            <p id="scope" title="">Current conversation</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="advanced" class="icon-button" type="button" aria-label="Open Advanced settings" title="Advanced settings">•••</button>
+          <label class="master-switch" title="Run automation for this conversation">
+            <span class="sr-only">Run automation for this conversation</span>
+            <input id="enabled" type="checkbox" role="switch" aria-label="Run automation for this conversation">
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+      </header>
+
+      <section class="control-strip" aria-label="Conversation controls">
+        <label class="profile-control">
+          <span>Mode</span>
+          <select id="profile" aria-label="Automation profile">
+            <option value="safe">Safe</option>
+            <option value="balanced">Balanced</option>
+            <option value="fast">Fast</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+        <span class="control-divider" aria-hidden="true"></span>
+        <span id="queueCount" class="queue-count" aria-live="polite">0 queued</span>
+        <span class="control-spacer"></span>
+        <span class="shortcut-hint">⌘/Ctrl ↵ queue</span>
+      </section>
+
+      <section class="compose-panel" aria-labelledby="composeHeading">
+        <div class="section-kicker">
+          <div>
+            <h2 id="composeHeading">Next instruction</h2>
+            <p>YOLO sends it when ChatGPT is ready.</p>
+          </div>
+        </div>
+        <textarea id="message" rows="4" maxlength="8000" aria-label="Message to queue" placeholder="Describe what ChatGPT should do next…"></textarea>
+        <div class="compose-toolbar">
+          <div class="template-control">
+            <select id="templateSelect" aria-label="Message template">
+              <option value="">Use template…</option>
+            </select>
+            <button id="manageTemplates" class="text-button" type="button">Manage</button>
+          </div>
+          <div class="compose-actions">
+            <button id="cancelEdit" class="secondary-button" type="button" hidden>Cancel</button>
+            <button id="addAndSend" class="secondary-button" type="button">Send now</button>
+            <button id="addQueue" class="primary-button" type="button">Add to queue</button>
+          </div>
+        </div>
+        <p id="composeStatus" class="inline-status" aria-live="polite"></p>
+      </section>
+
+      <section class="queue-panel" aria-labelledby="queueHeading">
+        <div class="queue-header">
+          <div>
+            <h2 id="queueHeading">Queue</h2>
+            <p>Ordered work for this conversation</p>
+          </div>
+          <div class="queue-actions" aria-label="Queue actions">
+            <button id="togglePause" class="compact-button" type="button">Pause</button>
+            <button id="sendNext" class="compact-button" type="button">Send next</button>
+            <button id="clearQueue" class="compact-button danger" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="emptyQueue" class="empty-state" role="status">
+          <span class="empty-icon" aria-hidden="true">＋</span>
+          <strong>No queued work</strong>
+          <span>Add an instruction above. You can reorder, edit, retry, or send it manually.</span>
+        </div>
+        <ol id="queueList" class="queue-list"></ol>
+      </section>
+
+      <details class="activity-panel">
+        <summary>
+          <span class="activity-summary">
+            <span class="activity-label">Activity</span>
+            <span id="lastAction" title="">No activity yet</span>
+          </span>
+          <span class="activity-summary-end">
+            <span id="blockedReason" class="warning-badge" hidden>Blocked</span>
+            <span class="disclosure" aria-hidden="true">⌄</span>
+          </span>
+        </summary>
+        <div class="activity-body">
+          <div class="metrics" aria-label="Automation metrics">
+            <div><strong id="sessionActions">0</strong><span>Session</span></div>
+            <div><strong id="hourlyActions">0</strong><span>Last hour</span></div>
+            <div><strong id="nextSend">—</strong><span>Next send</span></div>
+          </div>
+          <p id="blockedText" class="notice" hidden></p>
+          <ul id="eventList" class="event-list"></ul>
+        </div>
+      </details>
+
+      <footer class="app-footer">
+        <span>Local-only automation</span>
+        <span id="version"></span>
+      </footer>
+    </main>
+    <script src="config.js"></script>
+    <script src="shared.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

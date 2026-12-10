@@ -1,0 +1,18 @@
+{
+  "id": "delivery-review",
+  "name": "Lieferung und unabhängige Prüfung",
+  "concurrency": 3,
+  "groupLimits": { "delivery": 1 },
+  "agents": [
+    { "id": "writer", "name": "Entwurf und Integration", "url": "https://chatgpt.com/c/fixture-writer", "budget": 8 },
+    { "id": "reviewer", "name": "Qualitätsprüfung", "url": "https://chatgpt.com/c/fixture-reviewer", "budget": 6 },
+    { "id": "researcher", "name": "Unabhängige Recherche", "url": "https://chatgpt.com/c/fixture-researcher", "budget": 5 }
+  ],
+  "steps": [
+    { "id": "draft", "agent": "writer", "group": "delivery", "prompt": "Entwirf eine rücksetzbare Änderung. Halte die Abnahmekriterien fest." },
+    { "id": "background", "agent": "researcher", "group": "research", "prompt": "Prüfe unabhängig die verfügbaren Quellen und notiere belastbare Befunde." },
+    { "id": "review", "agent": "reviewer", "group": "delivery", "needs": [{ "step": "draft" }], "prompt": "Prüfe die bestätigte Lieferung anhand der vereinbarten Abnahmekriterien.", "maxAttempts": 2 },
+    { "id": "revise", "agent": "writer", "needs": [{ "step": "review", "on": "FAILURE" }], "prompt": "Verbessere gezielt die bei der Abnahme beanstandeten Punkte." },
+    { "id": "integrate", "agent": "writer", "needs": [{ "step": "review" }, { "step": "background" }], "events": ["integration-approved"], "completion": "APPROVAL", "prompt": "Fasse die bestätigten Ergebnisse zusammen." }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "label": "Synthetischer Pilot – Prüfregeln",
+  "project_url": "https://chatgpt.com/g/g-p-00000000000000000000000000000001/project",
+  "supervisor_page_url": "https://chatgpt.com/space/page_00000000000000000000000000000011",
+  "master_page_url": "https://chatgpt.com/space/page_00000000000000000000000000000012",
+  "roles": [
+    {
+      "role": "R07",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000011",
+      "generation": 1,
+      "scope": "SUPERVISE",
+      "conversation_url": null,
+      "budget": 3
+    },
+    {
+      "role": "R00",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000012",
+      "generation": 1,
+      "scope": "INTEGRATE_ONLY",
+      "conversation_url": null,
+      "budget": 3
+    },
+    {
+      "role": "R01",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000013",
+      "generation": 1,
+      "scope": "PREPARE_ONLY",
+      "conversation_url": null,
+      "budget": 3
+    },
+    {
+      "role": "R02",
+      "page_url": "https://chatgpt.com/space/page_00000000000000000000000000000014",
+      "generation": 1,
+      "scope": "PREPARE_ONLY",
+      "conversation_url": null,
+      "budget": 3
+    }
+  ]
+}

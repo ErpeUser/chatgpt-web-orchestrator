@@ -1,0 +1,2330 @@
+{
+  "T001": {
+    "levels": [
+      "BROWSER FIXTURE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-store.test.js#two tabs share one reservation and a reopened tab observes it",
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#supervisor routes to the assigned Space page"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ]
+    }
+  },
+  "T002": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "orchestrator/store.js",
+        "orchestrator/pipeline.js"
+      ]
+    }
+  },
+  "T003": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T004": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#simulated days of bounded retries and restarts keep compact outcomes and no live reservations"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#export contains the selected technical work state"
+      ]
+    }
+  },
+  "T005": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T006": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ]
+    }
+  },
+  "T007": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T008": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "scripts/package-orchestrator.mjs",
+        "package.json"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ]
+    }
+  },
+  "T009": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#one graph supports sequential, parallel and event-driven work without a project or Space"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#confirmed transport is shown separately from work result",
+        "tests/browser-pipeline-ui.fixture.cjs#dependent work becomes ready only after the confirmed result"
+      ]
+    }
+  },
+  "T010": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-legacy-regressions.test.js#a transport receipt preserves the previous work until Space verifies its terminal state",
+        "tests/orchestrator-pipeline.test.js#unknown send survives persistence and blocks a replacement without stopping another group"
+      ]
+    }
+  },
+  "T011": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-legacy-regressions.test.js#a same-generation older, idle, or wrong-revision checkpoint cannot replace active work",
+        "tests/studio-browser-runner.test.js#an earlier task checkpoint is never relabeled as the current task's handoff"
+      ]
+    }
+  },
+  "T012": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-core.test.js#rollover rejects unknown role, stale generation and mismatched project or Space page",
+        "tests/orchestrator-legacy-regressions.test.js#a same-generation older, idle, or wrong-revision checkpoint cannot replace active work",
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#worker rejects another role's task",
+        "tests/browser-pipeline-ui.fixture.cjs#wrong chat address blocks pre-send validation"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM worker authorizes only the live ticket, extension, tab, document and target route"
+      ]
+    }
+  },
+  "T013": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge"
+      ],
+      "UNIT": [
+        "tests/orchestrator-store.test.js#two tabs share one reservation and a reopened tab observes it"
+      ]
+    }
+  },
+  "T014": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim",
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send",
+        "tests/studio-runner-races.test.js#manual submission during the pre-click wait is reconciled instead of reported as definitely unsent"
+      ]
+    }
+  },
+  "T015": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations",
+        "tests/orchestrator-acceptance.test.js#T056 a changed project instruction reference reaches drafts and cannot overtake a started send"
+      ]
+    }
+  },
+  "T016": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-core.test.js#bind requires confirmation, the matching project route and a previously unused chat ID",
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#stale generation cannot resume"
+      ]
+    }
+  },
+  "T017": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work",
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim",
+        "tests/orchestrator-core.test.js#no_task_pauses, and manual prerequisite faults preserve budget and reveal no draft"
+      ]
+    }
+  },
+  "T018": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-legacy-regressions.test.js#a transport receipt preserves the previous work until Space verifies its terminal state",
+        "tests/orchestrator-legacy-regressions.test.js#a same-generation older, idle, or wrong-revision checkpoint cannot replace active work"
+      ]
+    }
+  },
+  "T019": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T097 rebound workflow starts paused with new bindings, zero consumption and no results while retaining the source workflow"
+      ]
+    }
+  },
+  "T020": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ]
+    }
+  },
+  "T021": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ]
+    }
+  },
+  "T022": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ]
+    }
+  },
+  "T023": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ]
+    }
+  },
+  "T024": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T024 T047 a running plan can retain its evidence while adding, removing, and replacing idle agents"
+      ]
+    }
+  },
+  "T025": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#one graph supports sequential, parallel and event-driven work without a project or Space",
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ]
+    }
+  },
+  "T026": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T097 rebound workflow starts paused with new bindings, zero consumption and no results while retaining the source workflow"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T027": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#switching plans isolates the selected work state"
+      ]
+    }
+  },
+  "T028": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work",
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs"
+      ]
+    }
+  },
+  "T029": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs"
+      ]
+    }
+  },
+  "T030": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T030 T032 two sequential groups and a parallel group feed a three-result join",
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work"
+      ]
+    }
+  },
+  "T031": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work"
+      ]
+    }
+  },
+  "T032": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T030 T032 two sequential groups and a parallel group feed a three-result join",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work",
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs"
+      ]
+    }
+  },
+  "T033": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#a failed step triggers only its error branch and a plan update preserves receipts",
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work"
+      ]
+    }
+  },
+  "T034": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T034 T065 decreasing the retry ceiling after failure terminates the exhausted retry",
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/workflow-studio-pipeline.test.js#successful repeat scopes each confirmed event and result to its own iteration, independently of technical retry",
+        "tests/workflow-studio-pipeline.test.js#nested group cycles restart scoped group work across backup restore and publish only final output to outside steps"
+      ]
+    }
+  },
+  "T035": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/orchestrator-pipeline.test.js#one graph supports sequential, parallel and event-driven work without a project or Space",
+        "tests/workflow-studio-pipeline.test.js#successful repeat scopes each confirmed event and result to its own iteration, independently of technical retry"
+      ]
+    }
+  },
+  "T036": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work",
+        "tests/orchestrator-pipeline.test.js#one graph supports sequential, parallel and event-driven work without a project or Space"
+      ]
+    }
+  },
+  "T037": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T037 T063 T138 T139 a verified complete response differs from an independently checked result",
+        "tests/studio-browser-runner.test.js#unconfirmed output does not pretend a result or approval was accepted"
+      ]
+    }
+  },
+  "T038": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work",
+        "tests/orchestrator-pipeline.test.js#unknown send survives persistence and blocks a replacement without stopping another group"
+      ]
+    }
+  },
+  "T039": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim"
+      ]
+    }
+  },
+  "T040": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#cycles and missing prerequisites fail preflight",
+        "tests/orchestrator-acceptance.test.js#T034 T065 decreasing the retry ceiling after failure terminates the exhausted retry",
+        "tests/workflow-studio-pipeline.test.js#invalid prompt cycles and unreachable execution behind repeating group barriers fail preflight"
+      ],
+      "SOURCE AUDIT": [
+        "orchestrator/pipeline.js"
+      ]
+    }
+  },
+  "T041": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#one graph supports sequential, parallel and event-driven work without a project or Space",
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ]
+    }
+  },
+  "T042": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T043": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T044": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work",
+        "tests/workflow-studio-pipeline.test.js#nested group cycles restart scoped group work across backup restore and publish only final output to outside steps"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-visual-workflow.fixture.cjs#graph moves selected steps into one group and changes no dependencies"
+      ]
+    }
+  },
+  "T045": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#unrelated results and reservations survive an approved AI plan update"
+      ],
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ]
+    }
+  },
+  "T046": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T046 T057 T106 AI plan edits cannot add permissions, increase budget, or replace locked choices",
+        "tests/orchestrator-pipeline.test.js#cycles and missing prerequisites fail preflight",
+        "tests/workflow-studio-pipeline.test.js#invalid prompt cycles and unreachable execution behind repeating group barriers fail preflight"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#wrong chat address blocks pre-send validation"
+      ]
+    }
+  },
+  "T047": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T024 T047 a running plan can retain its evidence while adding, removing, and replacing idle agents",
+        "tests/workflow-studio-pipeline.test.js#a confirmed live dependency change waits for its affected turn and preserves independent execution"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#unrelated results and reservations survive an approved AI plan update"
+      ]
+    }
+  },
+  "T048": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work",
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs"
+      ]
+    }
+  },
+  "T049": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-visual-workflow.fixture.cjs#graph stores prompt links independently and layout undo preserves the plan revision"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs"
+      ]
+    }
+  },
+  "T050": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T051": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T052": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T053": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#a failed step triggers only its error branch and a plan update preserves receipts",
+        "tests/orchestrator-acceptance.test.js#T024 T047 a running plan can retain its evidence while adding, removing, and replacing idle agents",
+        "tests/workflow-studio-pipeline.test.js#a confirmed live dependency change waits for its affected turn and preserves independent execution"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-visual-workflow.fixture.cjs#installed graph drops a chat onto a dependency and previews the new route"
+      ]
+    }
+  },
+  "T054": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#preview identifies the affected step and no active conflict",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph drops a chat onto a dependency and previews the new route"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations"
+      ]
+    }
+  },
+  "T055": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations",
+        "tests/orchestrator-acceptance.test.js#T056 a changed project instruction reference reaches drafts and cannot overtake a started send",
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/workflow-studio-pipeline.test.js#a confirmed live dependency change waits for its affected turn and preserves independent execution"
+      ]
+    }
+  },
+  "T056": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations",
+        "tests/orchestrator-acceptance.test.js#T056 a changed project instruction reference reaches drafts and cannot overtake a started send"
+      ]
+    }
+  },
+  "T057": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T046 T057 T106 AI plan edits cannot add permissions, increase budget, or replace locked choices"
+      ],
+      "UNIT": [
+        "tests/orchestrator-preferences.test.js#preference specificity is per setting and locked user values override task suggestions"
+      ]
+    }
+  },
+  "T058": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#rolling back the plan restores instructions without reverting the chat or spent cycle"
+      ]
+    }
+  },
+  "T059": {
+    "levels": [
+      "LIVE END-TO-END",
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document"
+      ],
+      "UNIT": [
+        "tests/studio-runner-races.test.js#page sender confirms an unchanged prompt once and never clicks the same ticket twice",
+        "tests/studio-runner-races.test.js#a user-role heading finds its sibling ticket body and overlapping selectors do not create another turn"
+      ]
+    }
+  },
+  "T060": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#batch button reserves distinct ready chats"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document"
+      ]
+    }
+  },
+  "T061": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#fresh attestation allows one clipboard action for the exact draft",
+        "tests/browser-pipeline-ui.fixture.cjs#dependent work becomes ready only after the confirmed result"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T062": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#batch button reserves distinct ready chats"
+      ]
+    }
+  },
+  "T063": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T037 T063 T138 T139 a verified complete response differs from an independently checked result",
+        "tests/studio-runner-races.test.js#an interrupted assistant turn cannot become answered merely because its result marker is stable",
+        "tests/studio-runner-races.test.js#a result template inside the user turn cannot be mistaken for an assistant answer"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T064": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-core.test.js#no_task_pauses, and manual prerequisite faults preserve budget and reveal no draft",
+        "tests/orchestrator-pipeline.test.js#simulated days of bounded retries and restarts keep compact outcomes and no live reservations"
+      ]
+    }
+  },
+  "T065": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T034 T065 decreasing the retry ceiling after failure terminates the exhausted retry",
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim"
+      ]
+    }
+  },
+  "T066": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim",
+        "tests/studio-runner-races.test.js#manual submission during the pre-click wait is reconciled instead of reported as definitely unsent"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM worker authorizes only the live ticket, extension, tab, document and target route"
+      ]
+    }
+  },
+  "T067": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#preserves the operator's draft"
+      ],
+      "SOURCE AUDIT": [
+        "orchestrator/manifest.json"
+      ],
+      "UNIT": [
+        "tests/studio-runner-races.test.js#page sender rechecks the draft, route and composer after the final authorization round trip",
+        "tests/studio-runner-races.test.js#manual submission during the pre-click wait is reconciled instead of reported as definitely unsent"
+      ]
+    }
+  },
+  "T068": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#model, effort and confirmed readiness are independently checked for every send",
+        "tests/orchestrator-preferences.test.js#limits and other technical blockers win even with matching settings and approved fallback"
+      ]
+    }
+  },
+  "T069": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T070": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T070 T123 a confirmed context warning prepares rather than performs a handoff",
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement"
+      ]
+    }
+  },
+  "T071": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/orchestrator-acceptance.test.js#T056 a changed project instruction reference reaches drafts and cannot overtake a started send",
+        "tests/studio-browser-runner.test.js#missing checkpoint never turns a context-full response into a blind resend"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#new draft requests the Space checkpoint"
+      ]
+    }
+  },
+  "T072": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM bootstrap authorization stays in its project and binds a distinct replacement before continuation"
+      ],
+      "UNIT": [
+        "tests/studio-browser-binding.test.js#project handoff accepts only its exact project and a distinct replacement conversation",
+        "tests/studio-browser-binding.test.js#ordinary dispatch never broadens a chat binding and standalone rollover rejects project chats"
+      ]
+    }
+  },
+  "T073": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#stale generation cannot resume"
+      ]
+    }
+  },
+  "T074": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement"
+      ]
+    }
+  },
+  "T075": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/orchestrator-pipeline-recovery.test.js#rolling back the plan restores instructions without reverting the chat or spent cycle",
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement"
+      ]
+    }
+  },
+  "T076": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md",
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM bootstrap authorization stays in its project and binds a distinct replacement before continuation"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement"
+      ]
+    }
+  },
+  "T077": {
+    "levels": [
+      "BROWSER FIXTURE",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-recovery-after-restart.fixture.cjs#T166 restart retains the unknown send and refuses replay or replacement"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send",
+        "tests/studio-browser-runner.test.js#crash recovery reconnects its durable reservation intent without another budget charge"
+      ]
+    }
+  },
+  "T078": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ]
+    }
+  },
+  "T079": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T080": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ]
+    }
+  },
+  "T081": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T082": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T083": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#unconfirmed output does not pretend a result or approval was accepted"
+      ]
+    }
+  },
+  "T084": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/universal-prompts.md",
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T085": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/universal-prompts.md"
+      ]
+    }
+  },
+  "T086": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T087": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ]
+    }
+  },
+  "T088": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer"
+      ]
+    }
+  },
+  "T089": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#simulated days of bounded retries and restarts keep compact outcomes and no live reservations"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T090": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#imported plan starts paused in the visible selector",
+        "tests/browser-pipeline-ui.fixture.cjs#unrelated results and reservations survive an approved AI plan update",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph drops a chat onto a dependency and previews the new route",
+        "tests/browser-visual-workflow.fixture.cjs#graph moves selected steps into one group and changes no dependencies",
+        "tests/browser-visual-workflow.fixture.cjs#graph stores prompt links independently and layout undo preserves the plan revision"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ]
+    }
+  },
+  "T091": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T091 T095 T142 a disconnected send shows the cause, exact chat and reconciliation action",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph persists confirmed status and applied configuration across reload"
+      ]
+    }
+  },
+  "T092": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#global pause holds all roles",
+        "tests/browser-pipeline-ui.fixture.cjs#imported plan starts paused in the visible selector"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM manual Core pause revokes a pending worker send even while browser runtime remains enabled"
+      ]
+    }
+  },
+  "T093": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work"
+      ]
+    }
+  },
+  "T094": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#model mismatch leaves the reservation intact"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/orchestrator-preferences.test.js#preference specificity is per setting and locked user values override task suggestions"
+      ]
+    }
+  },
+  "T095": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#wrong chat address blocks pre-send validation",
+        "tests/browser-operator-review.fixture.cjs#T091 T095 T142 a disconnected send shows the cause, exact chat and reconciliation action"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget"
+      ]
+    }
+  },
+  "T096": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#restoring a serialized backup preserves receipts and sequence and quarantines unverified sends",
+        "tests/orchestrator-acceptance.test.js#T096 T171 corrupted restore cannot release a dependent step without a transport receipt",
+        "tests/orchestrator-pipeline-recovery.test.js#T096 restores only a budget ledger consistent with the sequence and retained reservations",
+        "tests/workflow-studio-pipeline.test.js#nested group cycles restart scoped group work across backup restore and publish only final output to outside steps"
+      ]
+    }
+  },
+  "T097": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T097 exported plan requires explicit rebinding and omits old routes and confirmed results",
+        "tests/browser-operator-review.fixture.cjs#T097 rebound workflow starts paused with new bindings, zero consumption and no results while retaining the source workflow"
+      ]
+    }
+  },
+  "T098": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T098 distinguishes reserved budget, confirmed outgoing turns, and unknown delivery"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T098 pending and unknown events do not count as confirmed delivery"
+      ]
+    }
+  },
+  "T099": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/universal-prompts.md",
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T100": {
+    "levels": [
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#restoring a serialized backup preserves receipts and sequence and quarantines unverified sends",
+        "tests/orchestrator-pipeline-recovery.test.js#rolling back the plan restores instructions without reverting the chat or spent cycle"
+      ],
+      "SOURCE AUDIT": [
+        "scripts/archive-orchestrator.py"
+      ]
+    }
+  },
+  "T101": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/picker-provenance.md"
+      ]
+    }
+  },
+  "T102": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/picker-provenance.md"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#selects and verifies dynamically available options despite unrelated labels"
+      ]
+    }
+  },
+  "T103": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-preferences.test.js#different chat settings, changed selection and unrecognized controls fail closed",
+        "tests/orchestrator-pipeline-recovery.test.js#model, effort and confirmed readiness are independently checked for every send"
+      ]
+    }
+  },
+  "T104": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-preferences.test.js#preference specificity is per setting and locked user values override task suggestions"
+      ]
+    }
+  },
+  "T105": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#a confirmed AI preference change invalidates the previously selected effort of a reserved step"
+      ]
+    }
+  },
+  "T106": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-preferences.test.js#preference specificity is per setting and locked user values override task suggestions",
+        "tests/orchestrator-acceptance.test.js#T046 T057 T106 AI plan edits cannot add permissions, increase budget, or replace locked choices"
+      ]
+    }
+  },
+  "T107": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#model, effort and confirmed readiness are independently checked for every send",
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs",
+        "tests/studio-browser-runner.test.js#model mismatch blocks sending and loading retries reuse the same reservation"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#fresh attestation allows one clipboard action for the exact draft",
+        "tests/browser-picker.fixture.html#observes the manual setting change rather than cached previous options"
+      ]
+    }
+  },
+  "T108": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#selects and verifies dynamically available options despite unrelated labels"
+      ]
+    }
+  },
+  "T109": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#uses the bounded native slider and verifies the whole pair",
+        "tests/browser-pipeline-ui.fixture.cjs#model mismatch leaves the reservation intact"
+      ]
+    }
+  },
+  "T110": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/orchestrator-pipeline-recovery.test.js#model, effort and confirmed readiness are independently checked for every send",
+        "tests/studio-browser-runner.test.js#model mismatch blocks sending and loading retries reuse the same reservation"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#observes the manual setting change rather than cached previous options"
+      ]
+    }
+  },
+  "T111": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#selects and verifies dynamically available options despite unrelated labels",
+        "tests/browser-picker.fixture.html#blocks an unavailable model",
+        "tests/browser-picker.fixture.html#fails closed when the UI cannot prove the selected Thinking level"
+      ]
+    }
+  },
+  "T112": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a readiness check cannot overtake a newer watcher block",
+        "tests/studio-runner-races.test.js#page sender rechecks the draft, route and composer after the final authorization round trip"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#pauses when the active conversation is replaced during selection"
+      ]
+    }
+  },
+  "T113": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#blocks a locked Thinking tier without switching models",
+        "tests/browser-picker.fixture.html#blocks an unavailable model"
+      ],
+      "UNIT": [
+        "tests/orchestrator-preferences.test.js#fallback must come from a user layer, respect locks, and require observed unavailability"
+      ]
+    }
+  },
+  "T114": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-preferences.test.js#limits and other technical blockers win even with matching settings and approved fallback",
+        "tests/orchestrator-pipeline-recovery.test.js#a readiness check cannot overtake a newer watcher block"
+      ]
+    }
+  },
+  "T115": {
+    "levels": [
+      "LIVE END-TO-END",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#selects and verifies dynamically available options despite unrelated labels"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#model mismatch blocks sending and loading retries reuse the same reservation"
+      ]
+    }
+  },
+  "T116": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a quiet hydrated HUNG reservation recommends confirmation without reloading or retrying"
+      ]
+    }
+  },
+  "T117": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a quiet hydrated HUNG reservation recommends confirmation without reloading or retrying",
+        "tests/orchestrator-pipeline-recovery.test.js#an hours-long Thinking or generating turn only asks to keep observing",
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work",
+        "tests/studio-runner-races.test.js#an interrupted assistant turn cannot become answered merely because its result marker is stable",
+        "tests/studio-runner-races.test.js#a result template inside the user turn cannot be mistaken for an assistant answer",
+        "tests/studio-browser-runner.test.js#long thinking never triggers reload and pause prevents new messages"
+      ]
+    }
+  },
+  "T118": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#an hours-long Thinking or generating turn only asks to keep observing",
+        "tests/studio-browser-runner.test.js#long thinking never triggers reload and pause prevents new messages"
+      ]
+    }
+  },
+  "T119": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a quiet hydrated HUNG reservation recommends confirmation without reloading or retrying",
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/studio-browser-runner.test.js#recovery observes the second reload result before escalating to another conversation"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T119 T166 a verified stall recommends recovery and never resends"
+      ]
+    }
+  },
+  "T120": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a quiet hydrated HUNG reservation recommends confirmation without reloading or retrying"
+      ]
+    }
+  },
+  "T121": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim",
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ]
+    }
+  },
+  "T122": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim",
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send",
+        "tests/studio-runner-races.test.js#manual submission during the pre-click wait is reconciled instead of reported as definitely unsent"
+      ]
+    }
+  },
+  "T123": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T070 T123 a confirmed context warning prepares rather than performs a handoff",
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/orchestrator-pipeline-recovery.test.js#a quiet hydrated HUNG reservation recommends confirmation without reloading or retrying",
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement",
+        "tests/studio-browser-runner.test.js#recovery observes the second reload result before escalating to another conversation"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-recovery-after-restart.fixture.cjs#T123 T166 confirmed recovery and checkpoint move the exact step to a paused new generation"
+      ]
+    }
+  },
+  "T124": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/orchestrator-pipeline.test.js#unknown send survives persistence and blocks a replacement without stopping another group",
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement",
+        "tests/studio-browser-runner.test.js#missing checkpoint never turns a context-full response into a blind resend"
+      ]
+    }
+  },
+  "T125": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement"
+      ]
+    }
+  },
+  "T126": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T126 T128 confirmed offline or login observation is scoped and blocks fresh work until reactivation",
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/studio-browser-runner.test.js#network recovery resumes only an automatic pause and preserves an explicit agent pause"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T091 T095 T142 a disconnected send shows the cause, exact chat and reconciliation action"
+      ]
+    }
+  },
+  "T127": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/orchestrator-acceptance.test.js#T034 T065 decreasing the retry ceiling after failure terminates the exhausted retry"
+      ]
+    }
+  },
+  "T128": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T126 T128 confirmed offline or login observation is scoped and blocks fresh work until reactivation",
+        "tests/orchestrator-preferences.test.js#limits and other technical blockers win even with matching settings and approved fallback",
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work"
+      ]
+    }
+  },
+  "T129": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a readiness check cannot overtake a newer watcher block",
+        "tests/orchestrator-preferences.test.js#limits and other technical blockers win even with matching settings and approved fallback"
+      ]
+    }
+  },
+  "T130": {
+    "levels": [
+      "BROWSER FIXTURE",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-recovery-after-restart.fixture.cjs#T166 restart retains the unknown send and refuses replay or replacement",
+        "tests/browser-recovery-after-restart.fixture.cjs#installed browser preserves workflow state after abrupt exit and restart"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send",
+        "tests/studio-browser-runner.test.js#crash recovery reconnects its durable reservation intent without another budget charge"
+      ]
+    }
+  },
+  "T131": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#interrupted SUBMITTING becomes UNKNOWN across restart and retains the resource claim",
+        "tests/orchestrator-acceptance.test.js#T134 a late watchdog event from before submission cannot change delivery state",
+        "tests/orchestrator-pipeline-recovery.test.js#model, effort and confirmed readiness are independently checked for every send"
+      ]
+    }
+  },
+  "T132": {
+    "levels": [
+      "BROWSER FIXTURE",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-recovery-after-restart.fixture.cjs#T166 restart retains the unknown send and refuses replay or replacement"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send",
+        "tests/studio-browser-runner.test.js#crash recovery reconnects its durable reservation intent without another budget charge"
+      ]
+    }
+  },
+  "T133": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "orchestrator/store.js"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T134 a late watchdog event from before submission cannot change delivery state"
+      ]
+    }
+  },
+  "T134": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T134 a late watchdog event from before submission cannot change delivery state",
+        "tests/workflow-studio-pipeline.test.js#successful repeat scopes each confirmed event and result to its own iteration, independently of technical retry"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM worker authorizes only the live ticket, extension, tab, document and target route"
+      ]
+    }
+  },
+  "T135": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge"
+      ],
+      "UNIT": [
+        "tests/orchestrator-store.test.js#two tabs share one reservation and a reopened tab observes it"
+      ]
+    }
+  },
+  "T136": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-core.test.js#the provisional local-chatgpt route cannot be bound as a conversation",
+        "tests/orchestrator-core.test.js#ChatGPT project URLs with a readable suffix bind to the same project ID",
+        "tests/studio-browser-binding.test.js#project handoff accepts only its exact project and a distinct replacement conversation",
+        "tests/studio-browser-binding.test.js#ordinary dispatch never broadens a chat binding and standalone rollover rejects project chats"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#previous chat URL pauses without a draft",
+        "tests/browser-pipeline-ui.fixture.cjs#wrong chat address blocks pre-send validation"
+      ]
+    }
+  },
+  "T137": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#pauses when the active conversation is replaced during selection",
+        "tests/browser-picker.fixture.html#fails closed when the UI cannot prove the selected Thinking level"
+      ],
+      "UNIT": [
+        "tests/studio-runner-races.test.js#page sender rechecks the draft, route and composer after the final authorization round trip"
+      ]
+    }
+  },
+  "T138": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T037 T063 T138 T139 a verified complete response differs from an independently checked result",
+        "tests/studio-runner-races.test.js#an interrupted assistant turn cannot become answered merely because its result marker is stable",
+        "tests/studio-runner-races.test.js#a result template inside the user turn cannot be mistaken for an assistant answer"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#blocks an unavailable model"
+      ]
+    }
+  },
+  "T139": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T037 T063 T138 T139 a verified complete response differs from an independently checked result"
+      ]
+    }
+  },
+  "T140": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#simulated days of bounded retries and restarts keep compact outcomes and no live reservations",
+        "tests/studio-runner-races.test.js#the same ticket attaches after hydration, follows a replacement page root and retires its heartbeat"
+      ]
+    }
+  },
+  "T141": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#simulated days of bounded retries and restarts keep compact outcomes and no live reservations"
+      ],
+      "SOURCE AUDIT": [
+        "orchestrator/store.js"
+      ]
+    }
+  },
+  "T142": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T091 T095 T142 a disconnected send shows the cause, exact chat and reconciliation action"
+      ]
+    }
+  },
+  "T143": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#unknown send survives persistence and blocks a replacement without stopping another group",
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work"
+      ]
+    }
+  },
+  "T144": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T017 T036 T092 T093 T144 distinct gates, budget extension, and paused scopes preserve active work",
+        "tests/studio-runner-races.test.js#pause revokes a pending preparation before the serialized tick sends and resume reuses its reservation"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#global pause holds all roles"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM manual Core pause revokes a pending worker send even while browser runtime remains enabled"
+      ]
+    }
+  },
+  "T145": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/orchestrator-pipeline-recovery.test.js#model, effort and confirmed readiness are independently checked for every send",
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM bootstrap authorization stays in its project and binds a distinct replacement before continuation"
+      ]
+    }
+  },
+  "T146": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/gap-report.md#review-021"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations",
+        "tests/orchestrator-acceptance.test.js#T134 a late watchdog event from before submission cannot change delivery state",
+        "tests/orchestrator-acceptance.test.js#T096 T171 corrupted restore cannot release a dependent step without a transport receipt",
+        "tests/studio-runner-races.test.js#page sender rechecks the draft, route and composer after the final authorization round trip",
+        "tests/studio-runner-races.test.js#manual submission during the pre-click wait is reconciled instead of reported as definitely unsent",
+        "tests/studio-runner-races.test.js#an interrupted assistant turn cannot become answered merely because its result marker is stable",
+        "tests/studio-runner-races.test.js#a user-role heading finds its sibling ticket body and overlapping selectors do not create another turn",
+        "tests/studio-runner-races.test.js#a result template inside the user turn cannot be mistaken for an assistant answer",
+        "tests/studio-runner-races.test.js#the same ticket attaches after hydration, follows a replacement page root and retires its heartbeat"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM worker authorizes only the live ticket, extension, tab, document and target route",
+        "tests/studio-browser-worker.test.js#VM manual Core pause revokes a pending worker send even while browser runtime remains enabled"
+      ]
+    }
+  },
+  "T147": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/gap-report.md#review-021",
+        "orchestrator/workflows-ui.js"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#unrelated results and reservations survive an approved AI plan update"
+      ]
+    }
+  },
+  "T148": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "orchestrator/workflows-ui.js",
+        "orchestrator/pipeline.js",
+        "orchestrator/store.js"
+      ]
+    }
+  },
+  "T149": {
+    "levels": [
+      "SOURCE AUDIT",
+      "INTEGRATION"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "orchestrator/pipeline.js"
+      ],
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work",
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-visual-workflow.fixture.cjs#graph stores prompt links independently and layout undo preserves the plan revision"
+      ]
+    }
+  },
+  "T150": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "package.json",
+        "scripts/archive-orchestrator.py"
+      ]
+    }
+  },
+  "T151": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/gap-report.md#review-021",
+        "docs/orchestrator/source-audit.md"
+      ]
+    }
+  },
+  "T152": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/source-audit.md",
+        "docs/orchestrator/picker-provenance.md"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ]
+    }
+  },
+  "T153": {
+    "levels": [
+      "BROWSER FIXTURE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-store.test.js#an unsuccessful storage commit never exposes a draft",
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#a verified Space receipt closes the previous worker order without another draft",
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge",
+        "tests/browser-operator-review.fixture.cjs#T097 rebound workflow starts paused with new bindings, zero consumption and no results while retaining the source workflow",
+        "tests/browser-picker.fixture.html#fails closed when the UI cannot prove the selected Thinking level",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph drops a chat onto a dependency and previews the new route"
+      ]
+    }
+  },
+  "T154": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations",
+        "tests/orchestrator-acceptance.test.js#T134 a late watchdog event from before submission cannot change delivery state",
+        "tests/orchestrator-acceptance.test.js#T037 T063 T138 T139 a verified complete response differs from an independently checked result",
+        "tests/orchestrator-acceptance.test.js#T034 T065 decreasing the retry ceiling after failure terminates the exhausted retry",
+        "tests/orchestrator-acceptance.test.js#T096 T171 corrupted restore cannot release a dependent step without a transport receipt",
+        "tests/studio-runner-races.test.js#pause revokes a pending preparation before the serialized tick sends and resume reuses its reservation",
+        "tests/studio-runner-races.test.js#page sender rechecks the draft, route and composer after the final authorization round trip",
+        "tests/studio-runner-races.test.js#manual submission during the pre-click wait is reconciled instead of reported as definitely unsent",
+        "tests/studio-runner-races.test.js#an interrupted assistant turn cannot become answered merely because its result marker is stable",
+        "tests/studio-runner-races.test.js#a user-role heading finds its sibling ticket body and overlapping selectors do not create another turn",
+        "tests/studio-runner-races.test.js#a result template inside the user turn cannot be mistaken for an assistant answer",
+        "tests/studio-runner-races.test.js#the same ticket attaches after hydration, follows a replacement page root and retires its heartbeat"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/gap-report.md#review-021"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM worker authorizes only the live ticket, extension, tab, document and target route",
+        "tests/studio-browser-worker.test.js#VM manual Core pause revokes a pending worker send even while browser runtime remains enabled"
+      ]
+    }
+  },
+  "T155": {
+    "levels": [
+      "UNIT",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-orchestrator.fixture.cjs#rollover preserves budget and starts paused"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#restoring a serialized backup preserves receipts and sequence and quarantines unverified sends",
+        "tests/orchestrator-core.test.js#confirmed rollover preserves budget and resumes only the new open tuple after reload"
+      ]
+    }
+  },
+  "T156": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge"
+      ],
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations",
+        "tests/orchestrator-pipeline-recovery.test.js#a readiness check cannot overtake a newer watcher block"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM bootstrap authorization stays in its project and binds a distinct replacement before continuation"
+      ]
+    }
+  },
+  "T157": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-store.test.js#an unsuccessful storage commit never exposes a draft",
+        "tests/orchestrator-acceptance.test.js#T134 a late watchdog event from before submission cannot change delivery state",
+        "tests/studio-runner-races.test.js#page sender rechecks the draft, route and composer after the final authorization round trip",
+        "tests/studio-runner-races.test.js#pause revokes a pending preparation before the serialized tick sends and resume reuses its reservation"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM worker authorizes only the live ticket, extension, tab, document and target route"
+      ]
+    }
+  },
+  "T158": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline.test.js#simulated days of bounded retries and restarts keep compact outcomes and no live reservations"
+      ]
+    }
+  },
+  "T159": {
+    "levels": [
+      "UNIT"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work",
+        "tests/workflow-studio-pipeline.test.js#a copied template stays independent while a link blocks an obsolete reserved draft after the source text changes",
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs"
+      ]
+    }
+  },
+  "T160": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#imported plan starts paused in the visible selector",
+        "tests/browser-pipeline-ui.fixture.cjs#dependent work becomes ready only after the confirmed result",
+        "tests/browser-pipeline-ui.fixture.cjs#unrelated results and reservations survive an approved AI plan update",
+        "tests/browser-operator-review.fixture.cjs#T097 rebound workflow starts paused with new bindings, zero consumption and no results while retaining the source workflow",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph drops a chat onto a dependency and previews the new route",
+        "tests/browser-visual-workflow.fixture.cjs#graph moves selected steps into one group and changes no dependencies",
+        "tests/browser-visual-workflow.fixture.cjs#graph stores prompt links independently and layout undo preserves the plan revision",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph persists confirmed status and applied configuration across reload"
+      ]
+    }
+  },
+  "T161": {
+    "levels": [
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document",
+        "tests/studio-browser-worker.test.js#VM package loading rejects absent worker imports and absent page injection dependencies"
+      ]
+    }
+  },
+  "T162": {
+    "levels": [
+      "LIVE END-TO-END",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-picker.fixture.html#selects and verifies dynamically available options despite unrelated labels",
+        "tests/browser-picker.fixture.html#observes the manual setting change rather than cached previous options"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document",
+        "tests/studio-browser-worker.test.js#VM bootstrap authorization stays in its project and binds a distinct replacement before continuation"
+      ]
+    }
+  },
+  "T163": {
+    "levels": [
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T028–T036 T041 T043 T044 T048 T062 T080 T087 T163 hybrid groups, join, fallback and optional reviewer",
+        "tests/workflow-studio-pipeline.test.js#ANY and explicit result edges route selected parallel output to a composed prompt without waiting for unrelated work",
+        "tests/studio-browser-runner.test.js#browser runner sends parallel work once and starts a result-fed join only after its chosen inputs"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T164": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T165": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-acceptance.test.js#T015 T053 T055 T056 T165 changed instructions revoke only uncopied reservations",
+        "tests/workflow-studio-pipeline.test.js#a confirmed live dependency change waits for its affected turn and preserves independent execution"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#unrelated results and reservations survive an approved AI plan update"
+      ]
+    }
+  },
+  "T166": {
+    "levels": [
+      "BROWSER FIXTURE"
+    ],
+    "references": {
+      "UNIT": [
+        "tests/orchestrator-pipeline-recovery.test.js#a quiet hydrated HUNG reservation recommends confirmation without reloading or retrying",
+        "tests/orchestrator-pipeline-recovery.test.js#a disconnected send waits for evidence, then observes the retry interval and attempt limit",
+        "tests/orchestrator-pipeline-recovery.test.js#handoff requires the exact active checkpoint, then keeps dependencies, scope, preferences and spent budget",
+        "tests/studio-browser-runner.test.js#a service worker restart reconciles a sent turn and never retries an ambiguous send",
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T091 T095 T142 a disconnected send shows the cause, exact chat and reconciliation action",
+        "tests/browser-operator-review.fixture.cjs#T119 T166 a verified stall recommends recovery and never resends",
+        "tests/browser-recovery-after-restart.fixture.cjs#T166 restart retains the unknown send and refuses replay or replacement",
+        "tests/browser-recovery-after-restart.fixture.cjs#T123 T166 confirmed recovery and checkpoint move the exact step to a paused new generation",
+        "tests/browser-recovery-after-restart.fixture.cjs#T166 continuation uses a new reservation and the retained checkpoint"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ]
+    }
+  },
+  "T167": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM bootstrap authorization stays in its project and binds a distinct replacement before continuation"
+      ],
+      "UNIT": [
+        "tests/studio-browser-runner.test.js#context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement"
+      ]
+    }
+  },
+  "T168": {
+    "levels": [
+      "LIVE END-TO-END",
+      "BROWSER FIXTURE",
+      "INTEGRATION"
+    ],
+    "references": {
+      "INTEGRATION": [
+        "tests/orchestrator-pipeline.test.js#simulated days of bounded retries and restarts keep compact outcomes and no live reservations"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge"
+      ],
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ]
+    }
+  },
+  "T169": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-operator-review.fixture.cjs#T097 rebound workflow starts paused with new bindings, zero consumption and no results while retaining the source workflow"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T170": {
+    "levels": [
+      "NATIVE CHATGPT / SPACE",
+      "LIVE END-TO-END"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ]
+    }
+  },
+  "T171": {
+    "levels": [
+      "SOURCE AUDIT"
+    ],
+    "references": {
+      "SOURCE AUDIT": [
+        "docs/orchestrator/gap-report.md#review-021"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T096 T171 corrupted restore cannot release a dependent step without a transport receipt",
+        "tests/orchestrator-acceptance.test.js#T134 a late watchdog event from before submission cannot change delivery state",
+        "tests/studio-runner-races.test.js#page sender rechecks the draft, route and composer after the final authorization round trip",
+        "tests/studio-runner-races.test.js#manual submission during the pre-click wait is reconciled instead of reported as definitely unsent",
+        "tests/studio-runner-races.test.js#an interrupted assistant turn cannot become answered merely because its result marker is stable",
+        "tests/studio-runner-races.test.js#a user-role heading finds its sibling ticket body and overlapping selectors do not create another turn",
+        "tests/studio-runner-races.test.js#a result template inside the user turn cannot be mistaken for an assistant answer",
+        "tests/studio-runner-races.test.js#the same ticket attaches after hydration, follows a replacement page root and retires its heartbeat"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM worker authorizes only the live ticket, extension, tab, document and target route",
+        "tests/studio-browser-worker.test.js#VM manual Core pause revokes a pending worker send even while browser runtime remains enabled"
+      ]
+    }
+  },
+  "T172": {
+    "levels": [
+      "LIVE END-TO-END",
+      "INSTALLED PACKAGE"
+    ],
+    "references": {
+      "INSTALLED PACKAGE": [
+        "dist/orchestrator-browser-proof.json"
+      ],
+      "BROWSER FIXTURE": [
+        "tests/browser-pipeline-ui.fixture.cjs#two real Chromium tabs persist exactly one reservation and budget charge",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph drops a chat onto a dependency and previews the new route",
+        "tests/browser-visual-workflow.fixture.cjs#installed graph persists confirmed status and applied configuration across reload"
+      ],
+      "UNIT": [
+        "tests/orchestrator-acceptance.test.js#T096 T171 corrupted restore cannot release a dependent step without a transport receipt"
+      ],
+      "SOURCE AUDIT": [
+        "docs/orchestrator/delivery-audit.md#unabhängige-prüfung-am-9-dezember-2026"
+      ],
+      "INTEGRATION": [
+        "tests/studio-browser-worker.test.js#VM packaged worker imports its real dependencies and dispatches through the bound document"
+      ]
+    }
+  }
+}
