@@ -1,4 +1,77 @@
-# Einzelabnahme des Universal Orchestrators 0.3.1
+# Abdeckung der Studio-Vision und historischer 172-Punkte-Katalog
+
+## Aktuelle Arbeitsbaseline — 10.12.2026
+
+Baseline: `4c41bb5c9be946129a21e1885cb79fd5003109ee`, Tree `bbc1fd7fe38e44d375b3cc5184032d54e37b8004`, Branch `feat/universal-visual-workflow-studio`. [Quellenprüfung](source-audit.md#arbeitsbaseline-vom-10122026--task-1--issue-6) dokumentiert Herkunft, aktuelle Befehle und tatsächliche Exitcodes. Der bestehende [Implementierungsplan](../superpowers/plans/2026-12-10-universal-visual-workflow-studio.md) bleibt die einzige Aufgabenplanung; diese Matrix verbindet Vision, vorhandene Funktionen, vorhandene Tests und Restarbeit.
+
+**Aktuelle Baseline:** Abhängigkeiten Exit 0; `npm test` 428/428, Exit 0; Paketbau 30 Dateien, Exit 0; erster Release-Gate Exit 2 wegen fehlendem ZIP. Nach Paketbau und erfolgreicher Archivierung scheitert der Gate erneut mit Exit 2 am hiesigen GNU-tar-ZIP-Leser; separate Python-ZIP-Prüfung bestätigt alle 30 deklarierten Quelldateien bytegenau. Keine dieser Gate-Ausführungen erreicht die vollständige Abnahme. Die vorhandene Suite besteht, vier zusätzliche synthetische Reproduktionen decken jedoch fehlende Wechselwirkungen auf. Keine authentifizierte Browser-, Installations-, Export-, Projektanlage- oder Live-Freigabeprüfung wurde durchgeführt. Ein historisches PASS ist deshalb keine erneute Freigabe und kein Nachweis der erweiterten Vision.
+
+### Neue reproduzierte Lücken
+
+| Anforderung / öffentlicher Ablauf | Beobachtung auf der Baseline | Zuständige Tasks |
+|---|---|---|
+| `Runner.start` → `pause` → HUNG-Beobachtung → `tick` | Workflow PAUSED und Automatik aus, trotzdem ein Reload; erwartet: kein Reload | 5 / #10 und 9 / #14 |
+| Supervisor gestartet bei Revision 1; neuer Nutzerplan zurückgestellt; alte Antwort trifft ein | Alte Strategie überschreibt die neue, Revision steigt auf 3; erwartet: Ursprungsrevision prüfen | 5 / #10 |
+| Zwei reservierte Schritte; Pause; Neustart mit `onlyStep:first` | Beide Schritte werden gesendet; erwartet: nur der gewählte Umfang | 5 / #10 |
+| Abgeschlossene RESPONSE mit synthetischem `PRIVATE-SENTINEL` | Antwortkörper bleibt in `run.output` und `pipeline/export`; erwartet: nur technische Referenz dauerhaft | 3 / #8, 7 / #12; Folgepfade 9 / #14 und 10 / #15 |
+
+Die vier Prüfungen verwenden den vorhandenen Runner/Core mit synthetischen Daten und schlagen mit Exit 1 erwartungsgemäß fehl. Sie sind Entwicklungsbefunde, keine produktiven Chataktionen. Task 1 dokumentiert sie; die zuständigen Implementierungs-Tasks übernehmen die Regressionen in vorhandene Testsuiten. Bestehende Zustellidentität, atomare Speicherung und Readback bleiben erhalten.
+
+### Vision 1–20 gegen Bestand und Tests
+
+**Vorhanden** bezeichnet den benannten belegten Teil, **teilweise** eine konkrete Funktionslücke, **offen** einen fehlenden Zielpfad. Die Status gelten für Codeabdeckung, nicht für Live-Kompatibilität. K1–K14 verweisen auf tatsächlich vorhandene Tests in der anschließenden Tabelle; ein bestandener Test deckt nur seine benannte Aussage ab.
+
+| Vision | Stand / vorhandene Funktion | Bestandsbelege | Offene Zielanforderung | Tasks |
+|---|---|---|---|---|
+| 1 Projektvision | Teilweise: technischer Graph und Runner ohne eigene KI vorhanden | K1, K5; `pipeline.js` / `core.js` | Universelle Konfiguration und Entfernung aktiver fester Rollenpfade | 1–13 |
+| 2 Zielgruppe | Teilweise: einfacher und komplexer Graph teilen den Kern | K1, K9; `visual-workflow.jsx` | Einstieg ohne zwingende bestehende URL/Budget; eine editierbare Vorlage | 2, 3, 10, 11 |
+| 3 Systemarchitektur | Teilweise: `Core.apply`, atomarer Store und Browser-Driver vorhanden | K4, K12 | Vererbung und Adapter konsolidieren; Legacy-Rollenruntime entfernen | 2–9, 12 |
+| 4 Grafisches Workflow-System | Teilweise: Sequenz, Parallelität, Joins, Gruppen, begrenzte Wiederholung, Events, Layout/History | K1, K2, K9 | Root-/unbegrenzte Schleifen, Gruppenein-/ausgänge und Timing | 3, 4, 10, 11 |
+| 5 Chat-/Projektverwaltung | Teilweise: dauerhafte bestehende Bindung und kontrollierter Ersatzchat | K6, K8; `browser-binding.js` | NEW, Projektanlage, temporäre Identität; gemeinsame Chats aktiv serialisieren | 2, 3, 6, 9 |
+| 6 Prompt-/Informationsübertragung | Teilweise: TEXT/TEMPLATE/REFERENCE/RESULT und RESPONSE-Pfad | K5, K14; `browser-runner.js` | Normaler Versand ohne Pflichtprotokoll; OBSERVE; letzte Antwort, vollständiger Verlauf/Datei; vorübergehende Inhalte | 2, 7, 10, 11 |
+| 7 Ausführungslogik | Teilweise: Abhängigkeiten, Events, begrenzte Zyklen, einzelne Pausen | K1, K2, K7 | Verzögerungen/Zeitpläne, optionale Limits, Mehrfachauswahl, dauerhafter Notstopp; Scope-Reproduktion beheben | 3–5, 11 |
+| 8 Modell/Thinking/Chat-Einstellungen | Teilweise: configure/readback mit verifizierten Modell-/Effortwerten | K3, K12; `picker.js` | Native temporäre Chats/Personalisierung und Zielanlage; reale Verfügbarkeit ungeprüft | 2, 6, 11 |
+| 9 Einstellungshierarchie | Teilweise: Modell/Effort und separate Ausführungsvererbung | K3; `preferences.js`, `pipeline.js` | Ein feldweises Modell für alle Einstellungen mit false/zero und Berechtigungsgrenzen | 2, 11 |
+| 10 Zustimmungsanfragen | Offen: vorhandener Workflow-APPROVAL-Abschluss ist keine native Anfragebehandlung | K11; `browser-page.js` meldet Dialoge als unsupported | Native Anfrageidentität und MANUAL/ALLOW/DENY/DELEGATE innerhalb vorhandener Befugnisse | 2, 8, 11 |
+| 11 Überwachung/Recovery | Teilweise: Neustartabgleich, Ticketidentität, begrenzter Reload/Handoff | K6, K7, K8 | Pause auch vor Reload beachten; vererbte Recovery und konfigurierte Wiederaufnahme | 5, 6, 9, 11 |
+| 12 Automatische Kontextübergabe | Teilweise: Checkpoint-Referenz, Bootstrap und Ersatzbindung | K8 | Tatsächlich abgeschlossener Kontextexport, Zusammenfassungs-Hilfschat, Umgang mit Helfern/temporären Chats | 6, 7, 9 |
+| 13 Speicherung/Datenhaltung | Teilweise: technische Zustände; Antwortkörper und Archive derzeit dauerhaft | K4, K14; Reproduktion oben | Vorübergehende Payloads, Migration alter Kopien, begrenzte Archive/Verbrauchsbelege/Ereignisse | 2, 3, 7, 9, 10 |
+| 14 Wiederverwendbarkeit | Teilweise: gemeinsames JSON, Gruppenkopie und Backup | K2, K9 | Beliebige Teilstrukturen, Variablen-/ID-Umschreibung, sichtbare externe Referenzen und portable Layoutdaten | 2, 10, 11 |
+| 15 Änderungen/Prüfung/Teilausführung | Teilweise: Normalisierung, preview/defer, Revisionen, Einzelstart | K7, K13 | Nicht mutierende strukturierte Validierung, Mehrfachauswahl und ursprüngliche Vorschlagsrevision | 2, 5, 10, 11 |
+| 16 Benutzeroberfläche | Teilweise: React Flow/Dagre, Inspector, aktuelle Statusprojektion, Layout/History | K9, K10 | Gemeinsame vollständige Oberfläche, System-Theme, eine Vorlage; zusätzlich bestätigte DE/EN-Sprachwahl | 10, 11 |
+| 17 Entwicklungsphilosophie | Vorhanden für diese Baseline: eigene Mechanismen, Quellen-/Lizenzvergleich und selektive Wiederverwendung | [Quellenmatrix](source-audit.md#quellenmatrix-für-die-verbleibenden-lücken), [Picker-Herkunft](picker-provenance.md) | Bei weiteren Übernahmen konkrete Teile prüfen; keine neue Laufzeitabhängigkeit begründet | 1, 6, 7, 11, 12 |
+| 18 Altcode-Bereinigung | Offen: feste Rollenruntime, separates YOLO-Produkt und doppelte UI erreichbar | `core.js`, `ui.js`, Root-Manifest und CI | Nach Ersatz-/Migrationsnachweis entfernen; gemeinsame Helper und Lizenzen erhalten | 12 |
+| 19 Qualitätssicherung | Teilweise: 428 aktuelle Tests; genaue zusätzliche Fehlerreproduktionen vorhanden | K1–K14 und aktuelle Befehle oben | Neue Mechanismen/Wechselwirkungen und Gesamtbranch prüfen; Code- und Live-Nachweise trennen | 1–13 |
+| 20 Dokumentation/Handbuch | Teilweise: Herkunft, Workflow-/Installationsdokumente und historische Kriterien vorhanden | Bestehende Docs und JSON-Nachweise | Vollständiges aktuelles Handbuch, Schema und Architekturbeschreibung | 1, 13 |
+
+### Benannte vorhandene Testbelege
+
+Alle folgenden Tests gehören zum aktuellen 428er-Lauf. Die vollständigen historischen Referenzen pro T-ID bleiben im [unveränderten JSON-Katalog](universal-acceptance.json); vorhandene Referenzen werden nicht in einen zweiten Testkatalog kopiert.
+
+| Schlüssel | Testdatei und tatsächlicher Testname | Beleggrenze |
+|---|---|---|
+| K1 | `tests/orchestrator-pipeline.test.js` — `one graph supports sequential, parallel and event-driven work without a project or Space` | Vorhandene Graphausführung, keine neuen Zeit-/Chatfunktionen |
+| K2 | `tests/workflow-studio-pipeline.test.js` — `nested group cycles restart scoped group work across backup restore and publish only final output to outside steps` | Begrenzte Gruppenzyklen; keine unbegrenzte Dauerausführung |
+| K3 | `tests/orchestrator-preferences.test.js` — `preference specificity is per setting and locked user values override task suggestions` | Modell-/Effortfelder; keine vollständige neue Einstellungshierarchie |
+| K4 | `tests/orchestrator-store.test.js` — `two tabs share one reservation and a reopened tab observes it` | Atomare Reservierung; keine Aussage über Minimierung fachlicher Inhalte |
+| K5 | `tests/studio-browser-runner.test.js` — `browser runner sends parallel work once and starts a result-fed join only after its chosen inputs` | Synthetischer Driver; keine native Live-Zustellung |
+| K6 | `tests/studio-browser-runner.test.js` — `a service worker restart reconciles a sent turn and never retries an ambiguous send` | Rekonstruierter Runner; kein realer Browserneustart |
+| K7 | `tests/studio-runner-races.test.js` — `pause revokes a pending preparation before the serialized tick sends and resume reuses its reservation` | Senden nach Prepare; deckt reproduzierten Reload nach Pause nicht ab |
+| K8 | `tests/studio-browser-runner.test.js` — `context handoff spends a bootstrap reservation and resumes the same step only after binding the replacement` | Binding-/Bootstrapvertrag; kein vollständiger Verlaufs-/Hilfschatnachweis |
+| K9 | `tests/visual-workflow-model.test.mjs` — `group copies retain nested members, internal inputs and scoped repeat conditions` | Vorhandene Kopierfelder; fehlende Platzhalter-Umschreibung gesondert ergänzen |
+| K10 | `tests/visual-workflow-model.test.mjs` — `only fresh observed activity is live; stale, future and missing observations stay explicit` | Statusprojektion; keine authentifizierte Beobachtung |
+| K11 | `tests/workflow-studio-invariants.test.js` — `an AI plan cannot remove or downgrade an existing human approval step` | Konfigurierte Ergebnisfreigabe; keine native Anfrageentscheidung |
+| K12 | `tests/studio-browser-worker.test.js` — `VM packaged worker imports its real dependencies and dispatches through the bound document` | Echte Modulverdrahtung mit simuliertem Chrome/Seiten-Driver |
+| K13 | `tests/orchestrator-acceptance.test.js` — `T024 T047 a running plan can retain its evidence while adding, removing, and replacing idle agents` | Direkte Core-Änderung; keine alte Supervisorantwort im Runner |
+| K14 | `tests/studio-browser-runner.test.js` — `plain response text remains usable by a following prompt without relying on cross-chat link access` | Bisherige Weitergabe besteht, aber dauerhafte Textkopie widerspricht der erweiterten Datenminimierung |
+
+### Überholte Annahmen und noch fehlende Kriterien
+
+Pflichtbudgets und die 32er-Grenze werden durch optionale Limits und ausdrücklich unbegrenzte Schleifen ersetzt (Tasks 2/3). Die ausschließliche Bindung an bestehende dauerhafte URLs weicht konfigurierten NEW-/Projekt-/temporären Zielen (Tasks 2/6). Eine bloße normale Antwortweitergabe benötigt kein RESULT-Protokoll (Task 7). Feste R00/R07-/Supervisorrollen, Space-Pflicht und ein bestimmter Privatpilot sind keine universellen Produktvorgaben (Task 12). Identität, Zustellschutz, Nutzerentwürfe, Plattformgrenzen und verpflichtende persönliche Freigaben bleiben erhalten.
+
+Die alten 172 Kriterien erfassen nicht alle neuen Anforderungen. Task 13 ergänzt konkrete aktuelle Kriterien für: NEW vs. EXISTING; OBSERVE mit aktueller/nächster Antwort; normale Quellenweitergabe ohne Pflichtprotokoll; vollständige Verlaufs-/Dateiquellen; temporäre Identität und native Personalisierung; optionale Limits und bewusste unbegrenzte Wiederholungen; Root-/Gruppenzeitbedingungen; Mehrfachauswahl und gemeinsamen Chatbesitz; vier native Zustimmungsmodi; Hilfschat-Zusammenfassung und -Verbleib; vorübergehende Inhalte samt Migration; System-Theme; DE/EN-Sprachwahl; Teilstruktur-Portabilität. Die zusätzlich bestätigte Vorgabe eines einzigen Studio-Produkts umfasst auch Root-Metadaten, CI und Release in Task 12. B1–B20 einschließlich der B14/B15-Präzisierungen bleiben im bestehenden Plan zugeordnet; B21 wurde nicht aufgenommen, B22 ist keine zusätzliche starre Vorgabe.
+
+## Historische Einzelabnahme 0.3.1 vom 09.12.2026
 
 Das [zentrale Prüfprotokoll](universal-acceptance.json) enthält unverändert alle **172 Anforderungen** mit Soll, beobachtetem Teilstand, notwendigen Prüfebenen, Status und konkreten Referenzen. Stand dieser Prüfung: **9. Dezember 2026**.
 
@@ -10,11 +83,11 @@ Das [zentrale Prüfprotokoll](universal-acceptance.json) enthält unverändert a
 | FAIL | 0 |
 | NOT TESTED | 0 |
 
-**Die Gesamtabnahme ist offen.** Der frisch gelesene vollständige Node-Reporter enthält 428 bestandene Tests ohne Fehler. Node- und VM-Tests sind kein Browser-, Installations-, ChatGPT-/Space- oder Live-Nachweis. Die aktuelle Prüfung übernimmt keine aktiven Browser- oder nativen Belege aus älteren Paketen.
+**Die damalige Gesamtabnahme blieb offen.** Der damalige vollständige Node-Reporter enthält 428 bestandene Tests ohne Fehler. Node- und VM-Tests sind kein Browser-, Installations-, ChatGPT-/Space- oder Live-Nachweis. Die damalige Prüfung übernahm keine aktiven Browser- oder nativen Belege aus älteren Paketen.
 
 Der automatische Browserpfad ist im Quellcode und in Node-/VM-Integration angebunden. Er prüft Ticket, Chat, Dokument, Budget und Präferenzen und führt begrenzte Zustell-, Beobachtungs- und Handoff-Schritte aus. Tatsächliche Kompatibilität mit der aktuellen ChatGPT-Oberfläche und fachliche Wiederaufnahme sind weiterhin zu prüfen. Aus einem fehlenden Browsernachweis wird weder eine grundsätzlich fehlende Funktion noch ein allgemeines Plattformverbot abgeleitet.
 
-## Prüfebenen und Reproduktion
+### Historische Prüfebenen und Reproduktion
 
 Die [zentrale Prüfpolicy](../../scripts/orchestrator-acceptance-policy.json) legt Mindestebenen und passende Referenzen fest. Kein Mindestniveau wurde abgesenkt. Jeder aktive Node-Nachweis nennt die genaue Datei und den bestandenen Testnamen. Die neuen `studio-browser-*.test.js` und `studio-runner-races.test.js` laufen unter Node beziehungsweise in einer VM; sie erhalten ausschließlich UNIT- oder INTEGRATION-Zuordnung.
 
@@ -25,186 +98,189 @@ Die [zentrale Prüfpolicy](../../scripts/orchestrator-acceptance-policy.json) le
 
 `release.sha256` bindet das Prüfprotokoll an das finale Archiv; die Prüfsumme allein ist kein Installationsnachweis. Browser- und Live-Belege müssen zu genau diesem Archiv gehören. Historische Pilotdokumente bleiben separat nachvollziehbar und gelten nicht als Nachweis für 0.3.1.
 
-## Einzelübersicht
 
-Vollständige Aussagen und belegende Referenzen stehen je ID in der JSON-Datei. Ein PARTIAL trotz vorhandener Mindestebene weist auf eine ausdrücklich beschriebene inhaltliche Restprüfung hin.
+### Zuordnung aller historischen Kriterien T001–T172
 
-| ID | Anforderung | Ergebnis | Fehlende Ebene oder Restprüfung |
-|---|---|---|---|
-| T001 | Wiederverwendung | PARTIAL | BROWSER FIXTURE |
-| T002 | Schlanke Extension | PASS | — |
-| T003 | Space-Datenquelle | BLOCKED | NATIVE CHATGPT / SPACE |
-| T004 | Keine redundante Speicherung | PASS | — |
-| T005 | Fachliche Intelligenz | BLOCKED | NATIVE CHATGPT / SPACE |
-| T006 | Generischer Code | PASS | — |
-| T007 | Steuerungsmodi | PARTIAL | NATIVE CHATGPT / SPACE |
-| T008 | Minimalität | PASS | — |
-| T009 | Zustellung versus Abschluss | PASS | — |
-| T010 | Überlappende Aufträge | PASS | — |
-| T011 | Veralteter Checkpoint | PASS | — |
-| T012 | Eindeutige Identitäten | PASS | — |
-| T013 | Doppelreservierung | PARTIAL | BROWSER FIXTURE |
-| T014 | Unklare Zustellung | PASS | — |
-| T015 | Veraltete Anweisung | PASS | — |
-| T016 | Konkurrierende Ausführung | PASS | — |
-| T017 | Fehlerzustände | PASS | — |
-| T018 | Bekannte Regressionen | PASS | — |
-| T019 | Beliebige Projekte | PASS | — |
-| T020 | Normale Einzelchats | PASS | — |
-| T021 | Freie Agentennamen | PASS | — |
-| T022 | Rollen und Berechtigungen | PASS | — |
-| T023 | Variable Agentenzahl | PASS | — |
-| T024 | Dynamische Teamänderung | PASS | — |
-| T025 | Betrieb ohne Space | PARTIAL | LIVE END-TO-END |
-| T026 | Wiederverwendung vorhandener Chats | PASS | — |
-| T027 | Projektisolation | PASS | — |
-| T028 | Sequenzielle Ausführung | PASS | — |
-| T029 | Parallele Ausführung | PASS | — |
-| T030 | Hybride Ausführung | PASS | — |
-| T031 | Individuelle Abhängigkeiten | PASS | — |
-| T032 | Zusammenführung | PASS | — |
-| T033 | Bedingte Verzweigung | PASS | — |
-| T034 | Begrenzte Wiederholungen | PASS | — |
-| T035 | Ereignisgesteuerte Aktivierung | PASS | — |
-| T036 | Wartebedingungen | PASS | — |
-| T037 | Individuelle Abschlusskriterien | PASS | — |
-| T038 | Fehlerisolierung | PASS | — |
-| T039 | Ressourcensperren | PASS | — |
-| T040 | Ungültige Abhängigkeiten | PASS | — |
-| T041 | Manueller Modus | PASS | — |
-| T042 | KI-gesteuerter Modus | PARTIAL | NATIVE CHATGPT / SPACE |
-| T043 | Hybridmodus | PARTIAL | NATIVE CHATGPT / SPACE |
-| T044 | Individuelle Gruppensteuerung | PASS | — |
-| T045 | KI-Planübernahme | PARTIAL | NATIVE CHATGPT / SPACE |
-| T046 | Validierung | PASS | — |
-| T047 | Dynamischer Planwechsel | PASS | — |
-| T048 | Mechanische Koordination | PASS | — |
-| T049 | Feste und dynamische Prompts | PARTIAL | NATIVE CHATGPT / SPACE |
-| T050 | Neue Nutzeranweisung | PARTIAL | NATIVE CHATGPT / SPACE |
-| T051 | Fachliche Interpretation | BLOCKED | NATIVE CHATGPT / SPACE |
-| T052 | Space-Aktualisierung | BLOCKED | NATIVE CHATGPT / SPACE |
-| T053 | Technische Planänderung | PASS | — |
-| T054 | Änderungsvorschau | PARTIAL | BROWSER FIXTURE |
-| T055 | Kontrollierter Übergang | PASS | — |
-| T056 | Versionsprüfung | PASS | — |
-| T057 | Vorrang von Nutzerregeln | PARTIAL | NATIVE CHATGPT / SPACE |
-| T058 | Rückstellung | PASS | — |
-| T059 | Unterstützte Live-Zustellung | PARTIAL | LIVE END-TO-END; NATIVE CHATGPT / SPACE |
-| T060 | Gemeinsamer Zustellkern | PASS | — |
-| T061 | Manueller Fallback | BLOCKED | LIVE END-TO-END |
-| T062 | Batch-Ausführung | PASS | — |
-| T063 | Tatsächliches Antwortende | PARTIAL | LIVE END-TO-END |
-| T064 | Leerlauf | PASS | — |
-| T065 | Abbruchbedingungen | PASS | — |
-| T066 | Konkurrierende Sender | PARTIAL | LIVE END-TO-END |
-| T067 | Benutzereingaben | PARTIAL | LIVE END-TO-END |
-| T068 | Plattformgrenzen | PASS | — |
-| T069 | Checkpoints | BLOCKED | NATIVE CHATGPT / SPACE |
-| T070 | Kontextübergabe | PASS | — |
-| T071 | Kompakter Handoff | PASS | — |
-| T072 | Gleiches Projekt | PARTIAL | NATIVE CHATGPT / SPACE |
-| T073 | Alte Generation | PASS | — |
-| T074 | Pipeline-Position | PASS | — |
-| T075 | Erhaltene Freigaben | PASS | — |
-| T076 | Automatischer Chatwechsel | PARTIAL | LIVE END-TO-END |
-| T077 | Neustart | PARTIAL | BROWSER FIXTURE; INSTALLED PACKAGE |
-| T078 | KI-Projektplanung | PARTIAL | NATIVE CHATGPT / SPACE |
-| T079 | Eigenständiger Worker | BLOCKED | NATIVE CHATGPT / SPACE |
-| T080 | Supervisor-Entlastung | PASS | — |
-| T081 | Dynamischer Folgeauftrag | BLOCKED | NATIVE CHATGPT / SPACE |
-| T082 | Delta-Verarbeitung | BLOCKED | NATIVE CHATGPT / SPACE |
-| T083 | Unabhängige Qualitätsprüfung | PARTIAL | NATIVE CHATGPT / SPACE |
-| T084 | Dynamische Arbeitsmodi | PARTIAL | NATIVE CHATGPT / SPACE |
-| T085 | Stagnation | PARTIAL | NATIVE CHATGPT / SPACE |
-| T086 | Supervisor-Review | BLOCKED | NATIVE CHATGPT / SPACE |
-| T087 | Bedarfsorientierter Reviewer | PASS | — |
-| T088 | Keine endlose Hierarchie | PARTIAL | NATIVE CHATGPT / SPACE |
-| T089 | Fachlicher Projektabschluss | PARTIAL | NATIVE CHATGPT / SPACE |
-| T090 | Control Center | BLOCKED | BROWSER FIXTURE |
-| T091 | Nachvollziehbare Zustände | BLOCKED | BROWSER FIXTURE |
-| T092 | Steuerungsgranularität | PARTIAL | BROWSER FIXTURE |
-| T093 | Dynamisches Arbeitsbudget | PASS | — |
-| T094 | Ressourcen und Präferenzen | PARTIAL | BROWSER FIXTURE |
-| T095 | Benutzeraktionen | PARTIAL | BROWSER FIXTURE |
-| T096 | Sicherung und Wiederherstellung | PASS | — |
-| T097 | Wiederverwendbare Vorlagen | BLOCKED | BROWSER FIXTURE |
-| T098 | Effizienzkennzahlen | PASS | — |
-| T099 | Kontrollierte Weiterentwicklung | PARTIAL | NATIVE CHATGPT / SPACE |
-| T100 | Reproduzierbares Release | PARTIAL | INSTALLED PACKAGE |
-| T101 | Vorhandene Implementierung | PASS | — |
-| T102 | Wiederverwendung | PASS | — |
-| T103 | Individuelle Chatpräferenzen | PASS | — |
-| T104 | Einstellungsebenen | PASS | — |
-| T105 | Dynamische Änderung | PARTIAL | LIVE END-TO-END |
-| T106 | Nutzerpriorität | PASS | — |
-| T107 | Pre-Send-Prüfung | PARTIAL | LIVE END-TO-END |
-| T108 | Tatsächliche Korrektur | BLOCKED | LIVE END-TO-END |
-| T109 | Readback nach Korrektur | BLOCKED | LIVE END-TO-END |
-| T110 | Wiederholte Prüfung | PARTIAL | LIVE END-TO-END |
-| T111 | Verfügbare Optionen | BLOCKED | BROWSER FIXTURE |
-| T112 | Race Condition | PARTIAL | LIVE END-TO-END |
-| T113 | Fehlende Einstellung | PARTIAL | BROWSER FIXTURE |
-| T114 | Nutzungslimit | PASS | — |
-| T115 | Produktive Integration | PARTIAL | LIVE END-TO-END; INSTALLED PACKAGE |
-| T116 | Watchdog | PASS | — |
-| T117 | Zustandsunterscheidung | PASS | — |
-| T118 | Lange Generierung | PASS | — |
-| T119 | Minimale Recovery | PASS | — |
-| T120 | Tatsächlicher Reload | PARTIAL | LIVE END-TO-END |
-| T121 | Zustellabgleich | PARTIAL | LIVE END-TO-END |
-| T122 | Keine blinde Wiederholung | PASS | — |
-| T123 | Wiederholte technische Fehler | PASS | — |
-| T124 | Neue Chatbindung | PASS | — |
-| T125 | Vollständiger Recovery-Checkpoint | PASS | — |
-| T126 | Netzwerkunterbrechung | PASS | — |
-| T127 | Backoff | PASS | — |
-| T128 | Anmeldung und Benutzerfreigaben | PASS | — |
-| T129 | Plattformlimit | PASS | — |
-| T130 | Browserabsturz | PARTIAL | BROWSER FIXTURE; INSTALLED PACKAGE |
-| T131 | Standby | PASS | — |
-| T132 | Extension-Lebenszyklus | PARTIAL | BROWSER FIXTURE; INSTALLED PACKAGE |
-| T133 | Hintergrunddrosselung | PARTIAL | Gezielte Timer-/Tab-Drosselung |
-| T134 | Veraltete Timer | PASS | — |
-| T135 | Mehrere Tabs | PARTIAL | BROWSER FIXTURE |
-| T136 | Geänderte Chat-URL | PASS | — |
-| T137 | Geänderte Oberfläche | PARTIAL | BROWSER FIXTURE |
-| T138 | Unvollständige Ausgaben | PASS | — |
-| T139 | Abgeschnittene Antwort | PASS | — |
-| T140 | Speicherverbrauch | PARTIAL | Speicher-, Listener- und Timer-Dauertest des gesamten DOM-Runners |
-| T141 | Begrenzte Protokolle | PASS | — |
-| T142 | Fehlerdiagnose | BLOCKED | BROWSER FIXTURE |
-| T143 | Recovery-Isolation | PASS | — |
-| T144 | Globaler Notstopp | PASS | — |
-| T145 | Vollständiger Wiederanlaufabgleich | PARTIAL | LIVE END-TO-END |
-| T146 | Code-Audit | PARTIAL | SOURCE AUDIT |
-| T147 | Aufrufstellen | PARTIAL | Vollständige Prüfung aller betroffenen Aufrufstellen |
-| T148 | Konsolidierung | PASS | — |
-| T149 | Gemeinsame Pipeline-Engine | PASS | — |
-| T150 | Minimale Abhängigkeiten | PASS | — |
-| T151 | Gezielte Open-Source-Recherche | PASS | — |
-| T152 | Herkunft und Kompatibilität | PASS | — |
-| T153 | Bestehende Regressionstests | PARTIAL | BROWSER FIXTURE |
-| T154 | Red-Green-Nachweis | PASS | — |
-| T155 | Datenmigration | PARTIAL | INSTALLED PACKAGE |
-| T156 | Funktionswechselwirkungen | PARTIAL | LIVE END-TO-END |
-| T157 | Race Conditions | PASS | — |
-| T158 | Persistenzgröße | PARTIAL | Persistenzmessung des umfangreichen automatischen Gesamtlaufs |
-| T159 | Vermeidung unnötiger KI-Aufrufe | PASS | — |
-| T160 | Bedienbarkeit | BLOCKED | BROWSER FIXTURE |
-| T161 | Tatsächliches Installationspaket | PARTIAL | INSTALLED PACKAGE |
-| T162 | Automatische Thinking-Integration | PARTIAL | LIVE END-TO-END; INSTALLED PACKAGE |
-| T163 | Vollständige hybride Ausführung | PARTIAL | LIVE END-TO-END |
-| T164 | Intelligente Zusammenarbeit | BLOCKED | NATIVE CHATGPT / SPACE |
-| T165 | Vollständiger Strategiewechsel | PARTIAL | NATIVE CHATGPT / SPACE |
-| T166 | Vollständige technische Recovery | PARTIAL | BROWSER FIXTURE |
-| T167 | Tatsächliche fachliche Wiederaufnahme | PARTIAL | NATIVE CHATGPT / SPACE; LIVE END-TO-END |
-| T168 | Langzeit-Stresstest | PARTIAL | LIVE END-TO-END; BROWSER FIXTURE |
-| T169 | Universelle Anwendbarkeit | PARTIAL | NATIVE CHATGPT / SPACE; INSTALLED PACKAGE |
-| T170 | Vollständiger example-project pilot | BLOCKED | NATIVE CHATGPT / SPACE; LIVE END-TO-END |
-| T171 | Prüfung auf weitere unbekannte Fehler | PARTIAL | SOURCE AUDIT |
-| T172 | Abschlussprüfung des ausgelieferten Produkts | PARTIAL | LIVE END-TO-END; INSTALLED PACKAGE |
+Jede alte ID erscheint genau einmal. **Historischer Status bleibt unverändert** und ist keine aktuelle Bewertung der erweiterten Anforderung. Die jeweiligen Solltexte, beobachteten Ergebnisse und konkreten damaligen Test-/Quellreferenzen stehen weiterhin unter derselben ID in `universal-acceptance.json`. Die folgende Zuordnung ersetzt dessen Nachweise nicht und verändert keine Gate-Policy.
 
-## Native und produktive Nachweise
+**Beibehalten:** nützliche Anforderung weiter prüfen. **Präzisieren:** nützliche Invariante erhalten, überholte oder zu enge Semantik an die Vision anpassen. **Szenario:** optional konfigurierter Anwendungsfall oder Live-Demonstration, keine verpflichtende fachliche Produktlogik. Eine Szenariozuordnung hebt keine allgemeinen Rechte-, Identitäts-, Daten- oder Qualitätsanforderungen auf.
+
+| ID / historische Anforderung | Historischer Status | Umgang | Vision | Tasks | Aktueller Abgleich / Restarbeit |
+|---|---|---|---|---|---|
+| T001 — Wiederverwendung | PARTIAL | Beibehalten | 17,19 | 1,12,13 | Bestehende Regressionstests erneut ausführen; optionale Browserkompatibilität gesondert berichten. |
+| T002 — Schlanke Extension | PASS | Präzisieren | 3,13,17 | 7,12,13 | Technische Infrastruktur vorhanden; dauerhafte Antwortkopien und festen Legacy-Rollenpfad entfernen. |
+| T003 — Space-Datenquelle | BLOCKED | Szenario | 3,13 | 7,9,13 | Space-Zugriff und Checkpoint-Schreiben sind optional konfigurierte Chatfähigkeiten, keine Pflicht zu privater API-Integration. |
+| T004 — Keine redundante Speicherung | PASS | Präzisieren | 13 | 3,7,9,10 | Dauerhafte RESPONSE-Inhalte in Zustand und Backup reproduziert; alter begrenzter Zustandstest reicht nicht. |
+| T005 — Fachliche Intelligenz | BLOCKED | Szenario | 3 | 7,13 | Fachliche Schlussfolgerungen bleiben bei ChatGPT; Code belegt transparente Übertragung, keine fachliche Modellqualität. |
+| T006 — Generischer Code | PASS | Beibehalten | 1,2,3,4 | 2,3,11,12,13 | Generische Pipeline unterstützt freie Agenten-IDs; aktiven festen Rollenpfad vor vollständiger Universalitätsaussage entfernen. |
+| T007 — Steuerungsmodi | PARTIAL | Präzisieren | 3,4,7,14 | 2,3,5,10,11,13 | Gemeinsame manuelle, konfigurierte und dynamische Planmechanismen erhalten; kein vorgeschriebener Supervisor oder fachlicher Antwortvertrag. |
+| T008 — Minimalität | PASS | Beibehalten | 3,17 | 1,12 | Vorhandene Graph-Abhängigkeiten dienen konkreten Editorfunktionen; gemeinsame vorhandene Mechanismen bevorzugen. |
+| T009 — Zustellung versus Abschluss | PASS | Präzisieren | 6,7 | 3,7,8 | Zustellung und Abschluss unterscheiden; eine abgeschlossene normale Antwort genügt ohne stärker konfigurierten Vertrag. |
+| T010 — Überlappende Aufträge | PASS | Präzisieren | 5,7 | 3,5,6 | Aktive physische Chatbelegung exklusiv halten und gleichzeitig gemeinsame Konfiguration über Workflows zulassen. |
+| T011 — Veralteter Checkpoint | PASS | Beibehalten | 5,7,11,12 | 5,6,9,13 | Ticket-, Generations-, Checkpoint- und Zustellidentität bei unklaren Ergebnissen bleiben erforderlich. |
+| T012 — Eindeutige Identitäten | PASS | Beibehalten | 5,7,11,12 | 5,6,9,13 | Ticket-, Generations-, Checkpoint- und Zustellidentität bei unklaren Ergebnissen bleiben erforderlich. |
+| T013 — Doppelreservierung | PARTIAL | Präzisieren | 5,7 | 3,5,6 | Aktive physische Chatbelegung exklusiv halten und gleichzeitig gemeinsame Konfiguration über Workflows zulassen. |
+| T014 — Unklare Zustellung | PASS | Beibehalten | 5,7,11,12 | 5,6,9,13 | Ticket-, Generations-, Checkpoint- und Zustellidentität bei unklaren Ergebnissen bleiben erforderlich. |
+| T015 — Veraltete Anweisung | PASS | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T016 — Konkurrierende Ausführung | PASS | Präzisieren | 5,7 | 3,5,6 | Aktive physische Chatbelegung exklusiv halten und gleichzeitig gemeinsame Konfiguration über Workflows zulassen. |
+| T017 — Fehlerzustände | PASS | Beibehalten | 7,11 | 3,5,6,9,11 | Getrennte Blocker und unabhängige Ausführung erhalten; keine eigene fachliche Strategie und keine Umgehung von Plattformlimits. |
+| T018 — Bekannte Regressionen | PASS | Beibehalten | 5,7,11,12 | 5,6,9,13 | Ticket-, Generations-, Checkpoint- und Zustellidentität bei unklaren Ergebnissen bleiben erforderlich. |
+| T019 — Beliebige Projekte | PASS | Beibehalten | 1,2,3,4 | 2,3,11,12,13 | Generische Pipeline unterstützt freie Agenten-IDs; aktiven festen Rollenpfad vor vollständiger Universalitätsaussage entfernen. |
+| T020 — Normale Einzelchats | PASS | Beibehalten | 1,2,3,4 | 2,3,11,12,13 | Generische Pipeline unterstützt freie Agenten-IDs; aktiven festen Rollenpfad vor vollständiger Universalitätsaussage entfernen. |
+| T021 — Freie Agentennamen | PASS | Beibehalten | 1,2,3,4 | 2,3,11,12,13 | Generische Pipeline unterstützt freie Agenten-IDs; aktiven festen Rollenpfad vor vollständiger Universalitätsaussage entfernen. |
+| T022 — Rollen und Berechtigungen | PASS | Beibehalten | 1,2,3,4 | 2,3,11,12,13 | Generische Pipeline unterstützt freie Agenten-IDs; aktiven festen Rollenpfad vor vollständiger Universalitätsaussage entfernen. |
+| T023 — Variable Agentenzahl | PASS | Beibehalten | 1,2,3,4 | 2,3,11,12,13 | Generische Pipeline unterstützt freie Agenten-IDs; aktiven festen Rollenpfad vor vollständiger Universalitätsaussage entfernen. |
+| T024 — Dynamische Teamänderung | PASS | Beibehalten | 4,5,15 | 2,5,10,11 | Sichere Änderungen inaktiver Chats und Pause/Rückstellung betroffener Läufe vorhanden; Belege und Identitäten erhalten. |
+| T025 — Betrieb ohne Space | PARTIAL | Beibehalten | 3,6,7 | 3,7,13 | Normale Kette ohne Space/Supervisor über dieselbe Engine ermöglichen; Code- und Live-Belege trennen. |
+| T026 — Wiederverwendung vorhandener Chats | PASS | Präzisieren | 5,14 | 2,6,10 | Bestehende Referenzen erhalten; NEW erlaubt ausdrücklich native Anlage, wiederverwendbare Vorlagen lassen private Bindungen standardmäßig weg. |
+| T027 — Projektisolation | PASS | Präzisieren | 5,7 | 3,5,6 | Aktive physische Chatbelegung exklusiv halten und gleichzeitig gemeinsame Konfiguration über Workflows zulassen. |
+| T028 — Sequenzielle Ausführung | PASS | Beibehalten | 4,7 | 3,4,10,13 | Vorhandene Abhängigkeits-/Ergebnisauswertung weiterverwenden; Gruppenein-/ausgänge, Schleifen und Zeitbedingungen ergänzen. |
+| T029 — Parallele Ausführung | PASS | Beibehalten | 4,7 | 3,4,10,13 | Vorhandene Abhängigkeits-/Ergebnisauswertung weiterverwenden; Gruppenein-/ausgänge, Schleifen und Zeitbedingungen ergänzen. |
+| T030 — Hybride Ausführung | PASS | Beibehalten | 4,7 | 3,4,10,13 | Vorhandene Abhängigkeits-/Ergebnisauswertung weiterverwenden; Gruppenein-/ausgänge, Schleifen und Zeitbedingungen ergänzen. |
+| T031 — Individuelle Abhängigkeiten | PASS | Beibehalten | 4,7 | 3,4,10,13 | Vorhandene Abhängigkeits-/Ergebnisauswertung weiterverwenden; Gruppenein-/ausgänge, Schleifen und Zeitbedingungen ergänzen. |
+| T032 — Zusammenführung | PASS | Beibehalten | 4,7 | 3,4,10,13 | Vorhandene Abhängigkeits-/Ergebnisauswertung weiterverwenden; Gruppenein-/ausgänge, Schleifen und Zeitbedingungen ergänzen. |
+| T033 — Bedingte Verzweigung | PASS | Beibehalten | 4,7 | 3,4,10,13 | Vorhandene Abhängigkeits-/Ergebnisauswertung weiterverwenden; Gruppenein-/ausgänge, Schleifen und Zeitbedingungen ergänzen. |
+| T034 — Begrenzte Wiederholungen | PASS | Präzisieren | 4,7 | 3,9 | Bewusste endliche/unbegrenzte Schleifen und optionale Budgets ersetzen allgemeine Endlichkeitszwänge; technische Retries bleiben begrenzt. |
+| T035 — Ereignisgesteuerte Aktivierung | PASS | Beibehalten | 4,7 | 3,4,8 | Bereichsgebundene Ereignisse und Voraussetzungen erhalten; beobachtete Antworten, Gruppen und Zeitstempel ergänzen. |
+| T036 — Wartebedingungen | PASS | Beibehalten | 4,7 | 3,4,8 | Bereichsgebundene Ereignisse und Voraussetzungen erhalten; beobachtete Antworten, Gruppen und Zeitstempel ergänzen. |
+| T037 — Individuelle Abschlusskriterien | PASS | Präzisieren | 6,7 | 3,7,8 | Zustellung und Abschluss unterscheiden; eine abgeschlossene normale Antwort genügt ohne stärker konfigurierten Vertrag. |
+| T038 — Fehlerisolierung | PASS | Beibehalten | 7,11 | 3,5,6,9,11 | Getrennte Blocker und unabhängige Ausführung erhalten; keine eigene fachliche Strategie und keine Umgehung von Plattformlimits. |
+| T039 — Ressourcensperren | PASS | Präzisieren | 5,7 | 3,5,6 | Aktive physische Chatbelegung exklusiv halten und gleichzeitig gemeinsame Konfiguration über Workflows zulassen. |
+| T040 — Ungültige Abhängigkeiten | PASS | Präzisieren | 4,7,15 | 2,3 | Ungültige Abhängigkeiten und unbeabsichtigte Zyklen abweisen; ausdrückliche unbegrenzte Wiederholung und fehlendes optionales Budget erlauben. |
+| T041 — Manueller Modus | PASS | Präzisieren | 3,4,7,14 | 2,3,5,10,11,13 | Gemeinsame manuelle, konfigurierte und dynamische Planmechanismen erhalten; kein vorgeschriebener Supervisor oder fachlicher Antwortvertrag. |
+| T042 — KI-gesteuerter Modus | PARTIAL | Präzisieren | 3,4,7,14 | 2,3,5,10,11,13 | Gemeinsame manuelle, konfigurierte und dynamische Planmechanismen erhalten; kein vorgeschriebener Supervisor oder fachlicher Antwortvertrag. |
+| T043 — Hybridmodus | PARTIAL | Präzisieren | 3,4,7,14 | 2,3,5,10,11,13 | Gemeinsame manuelle, konfigurierte und dynamische Planmechanismen erhalten; kein vorgeschriebener Supervisor oder fachlicher Antwortvertrag. |
+| T044 — Individuelle Gruppensteuerung | PASS | Präzisieren | 3,4,7,14 | 2,3,5,10,11,13 | Gemeinsame manuelle, konfigurierte und dynamische Planmechanismen erhalten; kein vorgeschriebener Supervisor oder fachlicher Antwortvertrag. |
+| T045 — KI-Planübernahme | PARTIAL | Präzisieren | 3,4,7,14 | 2,3,5,10,11,13 | Gemeinsame manuelle, konfigurierte und dynamische Planmechanismen erhalten; kein vorgeschriebener Supervisor oder fachlicher Antwortvertrag. |
+| T046 — Validierung | PASS | Präzisieren | 9,10,14,15 | 2,5,8,10 | Ein Validator unterscheidet echte Fehler von geplanten NEW-Aktionen und bewahrt Berechtigungsgrenzen. |
+| T047 — Dynamischer Planwechsel | PASS | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T048 — Mechanische Koordination | PASS | Präzisieren | 3,4,7,14 | 2,3,5,10,11,13 | Gemeinsame manuelle, konfigurierte und dynamische Planmechanismen erhalten; kein vorgeschriebener Supervisor oder fachlicher Antwortvertrag. |
+| T049 — Feste und dynamische Prompts | PARTIAL | Präzisieren | 6 | 7,10,11 | TEXT/TEMPLATE/RESULT vorhanden; normale letzte Antwort, Verlauf/Datei und vorübergehende Akquisition ergänzen. |
+| T050 — Neue Nutzeranweisung | PARTIAL | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T051 — Fachliche Interpretation | BLOCKED | Szenario | 3 | 7,13 | Fachliche Schlussfolgerungen bleiben bei ChatGPT; Code belegt transparente Übertragung, keine fachliche Modellqualität. |
+| T052 — Space-Aktualisierung | BLOCKED | Szenario | 3,13 | 7,9,13 | Space-Zugriff und Checkpoint-Schreiben sind optional konfigurierte Chatfähigkeiten, keine Pflicht zu privater API-Integration. |
+| T053 — Technische Planänderung | PASS | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T054 — Änderungsvorschau | PARTIAL | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T055 — Kontrollierter Übergang | PASS | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T056 — Versionsprüfung | PASS | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T057 — Vorrang von Nutzerregeln | PARTIAL | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T058 — Rückstellung | PASS | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T059 — Unterstützte Live-Zustellung | PARTIAL | Beibehalten | 3,6,7,11 | 5,6,7,13 | Einen exakten Zustell-/Readbackpfad, manuelle Entwurfsprüfung und ehrliche Abschlussbeobachtung erhalten. |
+| T060 — Gemeinsamer Zustellkern | PASS | Beibehalten | 3,6,7,11 | 5,6,7,13 | Einen exakten Zustell-/Readbackpfad, manuelle Entwurfsprüfung und ehrliche Abschlussbeobachtung erhalten. |
+| T061 — Manueller Fallback | BLOCKED | Beibehalten | 3,6,7,11 | 5,6,7,13 | Einen exakten Zustell-/Readbackpfad, manuelle Entwurfsprüfung und ehrliche Abschlussbeobachtung erhalten. |
+| T062 — Batch-Ausführung | PASS | Beibehalten | 3,6,7,11 | 5,6,7,13 | Einen exakten Zustell-/Readbackpfad, manuelle Entwurfsprüfung und ehrliche Abschlussbeobachtung erhalten. |
+| T063 — Tatsächliches Antwortende | PARTIAL | Beibehalten | 3,6,7,11 | 5,6,7,13 | Einen exakten Zustell-/Readbackpfad, manuelle Entwurfsprüfung und ehrliche Abschlussbeobachtung erhalten. |
+| T064 — Leerlauf | PASS | Beibehalten | 7,11 | 3,5,6,9,11 | Getrennte Blocker und unabhängige Ausführung erhalten; keine eigene fachliche Strategie und keine Umgehung von Plattformlimits. |
+| T065 — Abbruchbedingungen | PASS | Präzisieren | 4,7 | 3,9 | Bewusste endliche/unbegrenzte Schleifen und optionale Budgets ersetzen allgemeine Endlichkeitszwänge; technische Retries bleiben begrenzt. |
+| T066 — Konkurrierende Sender | PARTIAL | Präzisieren | 5,7 | 3,5,6 | Aktive physische Chatbelegung exklusiv halten und gleichzeitig gemeinsame Konfiguration über Workflows zulassen. |
+| T067 — Benutzereingaben | PARTIAL | Beibehalten | 3,6,7,11 | 5,6,7,13 | Einen exakten Zustell-/Readbackpfad, manuelle Entwurfsprüfung und ehrliche Abschlussbeobachtung erhalten. |
+| T068 — Plattformgrenzen | PASS | Beibehalten | 7,11 | 3,5,6,9,11 | Getrennte Blocker und unabhängige Ausführung erhalten; keine eigene fachliche Strategie und keine Umgehung von Plattformlimits. |
+| T069 — Checkpoints | BLOCKED | Szenario | 3,13 | 7,9,13 | Space-Zugriff und Checkpoint-Schreiben sind optional konfigurierte Chatfähigkeiten, keine Pflicht zu privater API-Integration. |
+| T070 — Kontextübergabe | PASS | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T071 — Kompakter Handoff | PASS | Präzisieren | 12,13 | 7,9 | Kompakte Checkpoint-Referenz bleibt nützlich, ersetzt aber nicht die in der Vision geforderte Übergabe des verfügbaren Verlaufs. |
+| T072 — Gleiches Projekt | PARTIAL | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T073 — Alte Generation | PASS | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T074 — Pipeline-Position | PASS | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T075 — Erhaltene Freigaben | PASS | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T076 — Automatischer Chatwechsel | PARTIAL | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T077 — Neustart | PARTIAL | Präzisieren | 7,11 | 4,5,6,9,13 | Unklare Zustellung weiterhin abgleichen; konfigurierte Wiederaufnahme, Zeitplanstatus und verlorene temporäre Bindung behandeln. |
+| T078 — KI-Projektplanung | PARTIAL | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T079 — Eigenständiger Worker | BLOCKED | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T080 — Supervisor-Entlastung | PASS | Präzisieren | 3,4,7 | 3,5,13 | Mechanische Übergänge und optionale Zweige erhalten; feste Rollennamen oder Pflicht-Supervisor entfernen. |
+| T081 — Dynamischer Folgeauftrag | BLOCKED | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T082 — Delta-Verarbeitung | BLOCKED | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T083 — Unabhängige Qualitätsprüfung | PARTIAL | Szenario | 3,7,10 | 8,13 | Fachliche Qualitätsprüfung liegt in konfigurierten Chats; ausdrücklich konfigurierte Freigabegates bleiben technisch verbindlich. |
+| T084 — Dynamische Arbeitsmodi | PARTIAL | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T085 — Stagnation | PARTIAL | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T086 — Supervisor-Review | BLOCKED | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T087 — Bedarfsorientierter Reviewer | PASS | Präzisieren | 3,4,7 | 3,5,13 | Mechanische Übergänge und optionale Zweige erhalten; feste Rollennamen oder Pflicht-Supervisor entfernen. |
+| T088 — Keine endlose Hierarchie | PARTIAL | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T089 — Fachlicher Projektabschluss | PARTIAL | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T090 — Control Center | BLOCKED | Präzisieren | 7,15,16 | 5,10,11,13 | Gemeinsamer Canvas mit aktuellen beobachteten Zuständen, Steuerung, Ausführungsumfang und verständlichen Blockern. |
+| T091 — Nachvollziehbare Zustände | BLOCKED | Präzisieren | 7,15,16 | 5,10,11,13 | Gemeinsamer Canvas mit aktuellen beobachteten Zuständen, Steuerung, Ausführungsumfang und verständlichen Blockern. |
+| T092 — Steuerungsgranularität | PARTIAL | Präzisieren | 7,15,16 | 5,10,11,13 | Gemeinsamer Canvas mit aktuellen beobachteten Zuständen, Steuerung, Ausführungsumfang und verständlichen Blockern. |
+| T093 — Dynamisches Arbeitsbudget | PASS | Präzisieren | 7,9 | 2,3 | Abrechnung vorhandener numerischer Budgets erhalten; neue Budgets gemäß Schema optional oder ausdrücklich unbegrenzt. |
+| T094 — Ressourcen und Präferenzen | PARTIAL | Präzisieren | 7,15,16 | 5,10,11,13 | Gemeinsamer Canvas mit aktuellen beobachteten Zuständen, Steuerung, Ausführungsumfang und verständlichen Blockern. |
+| T095 — Benutzeraktionen | PARTIAL | Präzisieren | 7,15,16 | 5,10,11,13 | Gemeinsamer Canvas mit aktuellen beobachteten Zuständen, Steuerung, Ausführungsumfang und verständlichen Blockern. |
+| T096 — Sicherung und Wiederherstellung | PASS | Präzisieren | 13,14,15 | 2,7,10,13 | Persönliches technisches Backup von wiederverwendbarer Konfiguration trennen; Ergebnisinhalte entfernen und kopierte Teilstrukturen korrekt umschreiben. |
+| T097 — Wiederverwendbare Vorlagen | BLOCKED | Präzisieren | 13,14,15 | 2,7,10,13 | Persönliches technisches Backup von wiederverwendbarer Konfiguration trennen; Ergebnisinhalte entfernen und kopierte Teilstrukturen korrekt umschreiben. |
+| T098 — Effizienzkennzahlen | PASS | Beibehalten | 7,13 | 3,9,11 | Metriken aus bestätigten Ereignissen ableiten und nach Begrenzung historischer Daten korrekt erhalten. |
+| T099 — Kontrollierte Weiterentwicklung | PARTIAL | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T100 — Reproduzierbares Release | PARTIAL | Präzisieren | 18,19,20 | 1,12,13 | Aktuelle Paket-, Migrations- und Codeprüfungen reproduzieren; Installation/Live-Kompatibilität benötigen eigene reale Belege. |
+| T101 — Vorhandene Implementierung | PASS | Beibehalten | 8,17 | 1,6,7,12 | Quellen/Lizenzen erhalten und tatsächlich nutzbare native Picker-, Export- und Zielmechanismen vergleichen. |
+| T102 — Wiederverwendung | PASS | Beibehalten | 8,17 | 1,6,7,12 | Quellen/Lizenzen erhalten und tatsächlich nutzbare native Picker-, Export- und Zielmechanismen vergleichen. |
+| T103 — Individuelle Chatpräferenzen | PASS | Präzisieren | 8,9 | 2,6,11 | Model-/Effort-Vererbung feldweise auf genehmigte Einstellungen erweitern; false, null gemäß Feldsemantik, 0 und Sperren erhalten. |
+| T104 — Einstellungsebenen | PASS | Präzisieren | 8,9 | 2,6,11 | Model-/Effort-Vererbung feldweise auf genehmigte Einstellungen erweitern; false, null gemäß Feldsemantik, 0 und Sperren erhalten. |
+| T105 — Dynamische Änderung | PARTIAL | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T106 — Nutzerpriorität | PASS | Präzisieren | 8,9 | 2,6,11 | Model-/Effort-Vererbung feldweise auf genehmigte Einstellungen erweitern; false, null gemäß Feldsemantik, 0 und Sperren erhalten. |
+| T107 — Pre-Send-Prüfung | PARTIAL | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T108 — Tatsächliche Korrektur | BLOCKED | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T109 — Readback nach Korrektur | BLOCKED | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T110 — Wiederholte Prüfung | PARTIAL | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T111 — Verfügbare Optionen | BLOCKED | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T112 — Race Condition | PARTIAL | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T113 — Fehlende Einstellung | PARTIAL | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T114 — Nutzungslimit | PASS | Beibehalten | 10,11 | 6,8,9 | Login, persönliche Freigaben und Plattformlimits gelten auch bei automatischer oder delegierter Konfiguration. |
+| T115 — Produktive Integration | PARTIAL | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T116 — Watchdog | PASS | Beibehalten | 11 | 6,9 | Bestätigten technischen Zustand nutzen; tatsächlich aktives Denken niemals allein wegen verstrichener Zeit neu laden. |
+| T117 — Zustandsunterscheidung | PASS | Beibehalten | 11 | 6,9 | Bestätigten technischen Zustand nutzen; tatsächlich aktives Denken niemals allein wegen verstrichener Zeit neu laden. |
+| T118 — Lange Generierung | PASS | Beibehalten | 11 | 6,9 | Bestätigten technischen Zustand nutzen; tatsächlich aktives Denken niemals allein wegen verstrichener Zeit neu laden. |
+| T119 — Minimale Recovery | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T120 — Tatsächlicher Reload | PARTIAL | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T121 — Zustellabgleich | PARTIAL | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T122 — Keine blinde Wiederholung | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T123 — Wiederholte technische Fehler | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T124 — Neue Chatbindung | PASS | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T125 — Vollständiger Recovery-Checkpoint | PASS | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T126 — Netzwerkunterbrechung | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T127 — Backoff | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T128 — Anmeldung und Benutzerfreigaben | PASS | Beibehalten | 10,11 | 6,8,9 | Login, persönliche Freigaben und Plattformlimits gelten auch bei automatischer oder delegierter Konfiguration. |
+| T129 — Plattformlimit | PASS | Beibehalten | 10,11 | 6,8,9 | Login, persönliche Freigaben und Plattformlimits gelten auch bei automatischer oder delegierter Konfiguration. |
+| T130 — Browserabsturz | PARTIAL | Präzisieren | 7,11 | 4,5,6,9,13 | Unklare Zustellung weiterhin abgleichen; konfigurierte Wiederaufnahme, Zeitplanstatus und verlorene temporäre Bindung behandeln. |
+| T131 — Standby | PASS | Präzisieren | 7,11 | 4,5,6,9,13 | Unklare Zustellung weiterhin abgleichen; konfigurierte Wiederaufnahme, Zeitplanstatus und verlorene temporäre Bindung behandeln. |
+| T132 — Extension-Lebenszyklus | PARTIAL | Präzisieren | 7,11 | 4,5,6,9,13 | Unklare Zustellung weiterhin abgleichen; konfigurierte Wiederaufnahme, Zeitplanstatus und verlorene temporäre Bindung behandeln. |
+| T133 — Hintergrunddrosselung | PARTIAL | Präzisieren | 7,11 | 4,5,6,9,13 | Unklare Zustellung weiterhin abgleichen; konfigurierte Wiederaufnahme, Zeitplanstatus und verlorene temporäre Bindung behandeln. |
+| T134 — Veraltete Timer | PASS | Beibehalten | 7,11,15 | 3,4,5,8,9,13 | Zyklus-, Steuerungs- und Ticketidentität müssen verspätete Timer, Freigaben, Beobachtungen und konkurrierende Änderungen abweisen. |
+| T135 — Mehrere Tabs | PARTIAL | Präzisieren | 5,7 | 3,5,6 | Aktive physische Chatbelegung exklusiv halten und gleichzeitig gemeinsame Konfiguration über Workflows zulassen. |
+| T136 — Geänderte Chat-URL | PASS | Präzisieren | 5,8 | 2,6,9 | Pauschalen Ausschluss temporärer/vorläufiger URLs durch Dokument-/Visitbindung ausdrücklich temporärer Chats ersetzen. |
+| T137 — Geänderte Oberfläche | PARTIAL | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T138 — Unvollständige Ausgaben | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T139 — Abgeschnittene Antwort | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T140 — Speicherverbrauch | PARTIAL | Präzisieren | 11,13,19 | 3,7,9,13 | Archive, Verbrauchsbelege und Ereignisse begrenzen; Wiederholungen über Modulgrenzen prüfen. Begrenzte Retries erfassen weder Inhaltskopien noch Wachstum. |
+| T141 — Begrenzte Protokolle | PASS | Präzisieren | 11,13,19 | 3,7,9,13 | Archive, Verbrauchsbelege und Ereignisse begrenzen; Wiederholungen über Modulgrenzen prüfen. Begrenzte Retries erfassen weder Inhaltskopien noch Wachstum. |
+| T142 — Fehlerdiagnose | BLOCKED | Präzisieren | 7,15,16 | 5,10,11,13 | Gemeinsamer Canvas mit aktuellen beobachteten Zuständen, Steuerung, Ausführungsumfang und verständlichen Blockern. |
+| T143 — Recovery-Isolation | PASS | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T144 — Globaler Notstopp | PASS | Präzisieren | 7,11 | 5,8,9,11 | Pause eines Plans ist kein dauerhafter globaler Notstopp; auch neue Reloads und Zustimmungsklicks verhindern. |
+| T145 — Vollständiger Wiederanlaufabgleich | PARTIAL | Präzisieren | 7,11 | 4,5,6,9,13 | Unklare Zustellung weiterhin abgleichen; konfigurierte Wiederaufnahme, Zeitplanstatus und verlorene temporäre Bindung behandeln. |
+| T146 — Code-Audit | PARTIAL | Beibehalten | 3,17,18,19 | 1,12,13 | Tatsächliche Aufrufkette und abschließenden unabhängigen Review nutzen; gezielte Prüfung ist keine Vollprüfung fremder Laufzeiten. |
+| T147 — Aufrufstellen | PARTIAL | Beibehalten | 3,17,18,19 | 1,12,13 | Tatsächliche Aufrufkette und abschließenden unabhängigen Review nutzen; gezielte Prüfung ist keine Vollprüfung fremder Laufzeiten. |
+| T148 — Konsolidierung | PASS | Beibehalten | 3,17,18,19 | 1,12,13 | Tatsächliche Aufrufkette und abschließenden unabhängigen Review nutzen; gezielte Prüfung ist keine Vollprüfung fremder Laufzeiten. |
+| T149 — Gemeinsame Pipeline-Engine | PASS | Beibehalten | 3,17,18,19 | 1,12,13 | Tatsächliche Aufrufkette und abschließenden unabhängigen Review nutzen; gezielte Prüfung ist keine Vollprüfung fremder Laufzeiten. |
+| T150 — Minimale Abhängigkeiten | PASS | Beibehalten | 3,17 | 1,12 | Vorhandene Graph-Abhängigkeiten dienen konkreten Editorfunktionen; gemeinsame vorhandene Mechanismen bevorzugen. |
+| T151 — Gezielte Open-Source-Recherche | PASS | Beibehalten | 8,17 | 1,6,7,12 | Quellen/Lizenzen erhalten und tatsächlich nutzbare native Picker-, Export- und Zielmechanismen vergleichen. |
+| T152 — Herkunft und Kompatibilität | PASS | Beibehalten | 8,17 | 1,6,7,12 | Quellen/Lizenzen erhalten und tatsächlich nutzbare native Picker-, Export- und Zielmechanismen vergleichen. |
+| T153 — Bestehende Regressionstests | PARTIAL | Beibehalten | 17,19 | 1,12,13 | Bestehende Regressionstests erneut ausführen; optionale Browserkompatibilität gesondert berichten. |
+| T154 — Red-Green-Nachweis | PASS | Beibehalten | 19 | 1,5,7,9,13 | Genaue rote Reproduktionen erhalten; die vier aktuellen Fehler werden in den zuständigen Tasks Regressionstests. |
+| T155 — Datenmigration | PARTIAL | Präzisieren | 18,19,20 | 1,12,13 | Aktuelle Paket-, Migrations- und Codeprüfungen reproduzieren; Installation/Live-Kompatibilität benötigen eigene reale Belege. |
+| T156 — Funktionswechselwirkungen | PARTIAL | Beibehalten | 4,7,11,19 | 3,4,5,6,7,8,9,13 | Integrierte Szenarien an öffentlichen Schnittstellen für Parallelität, Gruppen, Zeit, Quellen, Einstellungen und Recovery ergänzen. |
+| T157 — Race Conditions | PASS | Beibehalten | 7,11,15 | 3,4,5,8,9,13 | Zyklus-, Steuerungs- und Ticketidentität müssen verspätete Timer, Freigaben, Beobachtungen und konkurrierende Änderungen abweisen. |
+| T158 — Persistenzgröße | PARTIAL | Präzisieren | 11,13,19 | 3,7,9,13 | Archive, Verbrauchsbelege und Ereignisse begrenzen; Wiederholungen über Modulgrenzen prüfen. Begrenzte Retries erfassen weder Inhaltskopien noch Wachstum. |
+| T159 — Vermeidung unnötiger KI-Aufrufe | PASS | Präzisieren | 3,4,7 | 3,5,13 | Mechanische Übergänge und optionale Zweige erhalten; feste Rollennamen oder Pflicht-Supervisor entfernen. |
+| T160 — Bedienbarkeit | BLOCKED | Präzisieren | 7,15,16 | 5,10,11,13 | Gemeinsamer Canvas mit aktuellen beobachteten Zuständen, Steuerung, Ausführungsumfang und verständlichen Blockern. |
+| T161 — Tatsächliches Installationspaket | PARTIAL | Präzisieren | 18,19,20 | 1,12,13 | Aktuelle Paket-, Migrations- und Codeprüfungen reproduzieren; Installation/Live-Kompatibilität benötigen eigene reale Belege. |
+| T162 — Automatische Thinking-Integration | PARTIAL | Beibehalten | 8,11 | 2,5,6,13 | Aktuelle native Auswahl und Readback bleiben erforderlich; simulierte Picker-Antworten belegen keine Live-Kompatibilität. |
+| T163 — Vollständige hybride Ausführung | PARTIAL | Beibehalten | 4,7,11,19 | 3,4,5,6,7,8,9,13 | Integrierte Szenarien an öffentlichen Schnittstellen für Parallelität, Gruppen, Zeit, Quellen, Einstellungen und Recovery ergänzen. |
+| T164 — Intelligente Zusammenarbeit | BLOCKED | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T165 — Vollständiger Strategiewechsel | PARTIAL | Präzisieren | 7,15 | 2,5,10,11,13 | Core-Revisionsprüfung und Rückstellung vorhanden; reproduziertes Überschreiben durch alten Supervisor verlangt Bindung an die Ursprungsrevision. |
+| T166 — Vollständige technische Recovery | PARTIAL | Präzisieren | 11,12 | 5,6,7,9,13 | Konservativen Zustellabgleich und Retries erhalten; Reload nach Pause beheben und kontextbasierte Recovery erweitern. |
+| T167 — Tatsächliche fachliche Wiederaufnahme | PARTIAL | Präzisieren | 5,11,12 | 6,7,9,13 | Kontrollierte Bindung, Generation und Position erhalten; tatsächlichen Kontext-/Hilfschatpfad und native Zielwahl ergänzen. |
+| T168 — Langzeit-Stresstest | PARTIAL | Präzisieren | 11,13,19 | 3,7,9,13 | Archive, Verbrauchsbelege und Ereignisse begrenzen; Wiederholungen über Modulgrenzen prüfen. Begrenzte Retries erfassen weder Inhaltskopien noch Wachstum. |
+| T169 — Universelle Anwendbarkeit | PARTIAL | Präzisieren | 1,2,3 | 3,7,11,13 | Mehrere unabhängige generische Konfigurationen prüfen; benannter Privatpilot und feste Rollen bleiben optionale Beispiele. |
+| T170 — Vollständiger example-project pilot | BLOCKED | Szenario | 1,3,4 | 13 | Fachliche Planung, Worker, Reviewer und Pilot sind Nutzerkonfiguration, keine vorgeschriebene Produkt-Agentenhierarchie. |
+| T171 — Prüfung auf weitere unbekannte Fehler | PARTIAL | Beibehalten | 3,17,18,19 | 1,12,13 | Tatsächliche Aufrufkette und abschließenden unabhängigen Review nutzen; gezielte Prüfung ist keine Vollprüfung fremder Laufzeiten. |
+| T172 — Abschlussprüfung des ausgelieferten Produkts | PARTIAL | Präzisieren | 18,19,20 | 1,12,13 | Aktuelle Paket-, Migrations- und Codeprüfungen reproduzieren; Installation/Live-Kompatibilität benötigen eigene reale Belege. |
+
+### Historische native und produktive Nachweise
 
 Für eine neue native Abnahme muss ein unabhängiger Prüfer den beobachteten Chat beziehungsweise die Space-Seite zurücklesen und den Nachweis an Prüfzeile und endgültiges ZIP binden. Technische Bindung, synthetische Antwort und fachliche Wiederaufnahme bleiben getrennte Aussagen.
 

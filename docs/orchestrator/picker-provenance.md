@@ -6,6 +6,16 @@
 
 Der übernommene Teil identifiziert den aktiven Composer, bindet das Menü an dessen Auslöser, nutzt sichtbare native Optionen und ändert den Thinking-Regler in begrenzten Schritten. Der Adapter prüft anschließend das gewählte Paar erneut. Er selektiert Modelle anhand belegbarer IDs. Fehlen eindeutige Metadaten, pausiert der Testpfad. Die Quellskripte im Tampermonkey-Ordner bleiben unverändert.
 
+## Abgleich mit der bereitgestellten Referenz am 10.12.2026
+
+Die inzwischen eingecheckte [vollständige Nutzerreferenz](../../references/chatgpt-exporter/README.md) hat 15.178 Zeilen und SHA-256 `c3df2b5c09f7d931aead41bb672cda0daa548cd644fecab18069b40f9780a1d4`. Das ist ein anderer Dateistand als die oben dokumentierte frühere Picker-Quelle (`da8eaf45…`). Der frühere vollständige lokale Stand wurde für diesen Abgleich nicht rekonstruiert; eine Bytegleichheit oder vollständige Differenzprüfung wird nicht behauptet. Die bestehende Picker-Attribution und MIT-Lizenz bleiben erhalten.
+
+Der aktuelle Abgleich untersucht konkrete Implementierungen: `chatScope` und native Zustandsleser (14016–14129), gebundene Menüs und begrenzte Aktionen (14130–14234), `chatSelectModel` (14235–14315) und `chatSelectTemporary` einschließlich Personalisierung (14316–14364). Task 6 kann diese Teile in den vorhandenen Picker/Adapter übernehmen. Vorhandene Dokument-/Visit-/Ticketbindung, Entwurfsprüfung, aktuelle Pause-/Stopkontrolle und Readback gelten dabei weiter. Ein Moduswechsel mit Ergebnis `transition` erfordert erneute Beobachtung. Bestehende Chats werden nicht beiläufig in temporäre Chats umgestellt.
+
+Der Userscript-Controller ab 14380, private Session-/Conversation-/Projekt-/Dateizugriffe und Netzwerkbeobachter werden nicht übernommen. Die Projektauswahl des Exporters betrifft Exportlisten und ist kein Nachweis nativer Projektanlage. `exportToMarkdown` ruft private Datenakquisition auf; für Tasks 7/9 sind nur geeignete Formatierungs- und tatsächliche Abschlussmuster übertragbar. Vollständigkeit darf weder aus einem Timeout noch aus einem sichtbaren Teilausschnitt abgeleitet werden. Die [Quellenmatrix](source-audit.md#quellenmatrix-für-die-verbleibenden-lücken) beschreibt die Entscheidungen und geprüften öffentlichen Revisionen.
+
+Task 1 hat keinen Picker-Code verändert. Hash-/Paketlistenprüfung und die 428 erfolgreichen Node-Tests sind Entwicklungsnachweise; eine neue reale Modellauswahl, temporäre Unterhaltung oder authentifizierte Browserausführung wurde dadurch nicht geprüft. Die Referenzdatei ist kein Extension-Paketeintrag.
+
 ## Prüfung und Ausführung
 
 `preferences.js` prüft die tatsächliche Auswahl für eine konkrete neue Zustellreservierung. Nutzerregeln haben Vorrang. Ein ausdrücklich konfigurierter Ersatzwert gilt nur bei nachweislich fehlender bevorzugter Einstellung. Sperrsignale wie ein Plattformlimit haben Vorrang vor der Modellauswahl.
