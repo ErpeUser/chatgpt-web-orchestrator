@@ -30,7 +30,7 @@ function runnerFixture(prepare) {
   const driver = {
     prepare: async job => {
       const observed = await prepare(job);
-      return observed ?? { status: "READY", model: "fixture-model", effort: "high", observedAt: now(), conversationUrl: job.url };
+      return observed ?? { status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", observedAt: now(), conversationUrl: job.url };
     },
     send: async job => { sent.push(job); return { outcome: "SENT", proof: "Matching user turn" }; },
     observe: async () => ({ status: "THINKING", delivered: true, observedAt: now() })
@@ -43,7 +43,7 @@ function runnerFixture(prepare) {
 function pageFixture({ headingRole = false, overlappingUser = false } = {}) {
   let clock = 100000, nextTimer = 0, authorizations = 0, userText = "", answerText = "";
   const timers = new Map(), intervals = new Map(), observers = [], clicks = [], reloads = [], hooks = {};
-  const node = fields => ({ isConnected: true, closest: () => null, ...fields });
+  const node = fields => ({ isConnected: true, closest: () => null, getAttribute: () => null, querySelectorAll: () => [], contains(other) { return this === other; }, ...fields });
   const job = { ticket: "race-ticket", url: "https://chatgpt.com/c/author", text: "Complete the task [STUDIO_TICKET:race-ticket]",
     selected: { model: "fixture-model", effort: "high" } };
   let field = node({ value: "" });
@@ -68,7 +68,7 @@ function pageFixture({ headingRole = false, overlappingUser = false } = {}) {
   });
   let root = makeRoot();
   const location = { origin: "https://chatgpt.com", href: job.url, reload: () => reloads.push(location.href) };
-  const picker = { status: "READY", model: "fixture-model", effort: "high" };
+  const picker = { status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high" };
   const button = node({ click: () => {
     clicks.push({ text: field.value, url: location.href });
     userText = field.value;

@@ -28,7 +28,7 @@ function fixture(override) {
   action("control", { status: "READY" });
   const hold = (step, options = {}) => action("reserve", { step, revision: 1, ...options });
   const begin = (ticket, now = 1000) => action("begin", { ticket, now, observation: {
-    bindingKey: ticket, model: "fixture-model", effort: "medium", status: "READY", observedAt: now
+    bindingKey: ticket, model: "fixture-model", effort: "medium", status: "READY", chatType: "REGULAR", observedAt: now
   } });
   const sent = (ticket, now = 1000) => action("delivery", { ticket, now, outcome: "SENT", proof: "confirmed turn" });
   const result = (ticket, outcome) => action("result", { ticket, outcome, proof: "confirmed outcome" });

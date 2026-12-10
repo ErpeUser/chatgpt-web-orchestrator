@@ -30,7 +30,7 @@ function harness(plan, initialState) {
     ticket, outcome: "SUCCESS", proof: "Verified result", output, ...options
   });
   const begin = ticket => action("begin", {
-    ticket, observation: { status: "READY", observedAt: now, bindingKey: ticket, model: "fixture-model", effort: "standard" }
+    ticket, observation: { status: "READY", chatType: "REGULAR", observedAt: now, bindingKey: ticket, model: "fixture-model", effort: "standard" }
   });
   const send = step => {
     const { ticket } = reserve(step);

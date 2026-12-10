@@ -33,7 +33,7 @@ function fixture() {
   const injections = [];
   let activeTab = tab;
   let studioOpens = 0;
-  let configure = async (options) => ({ status: "READY", model: options.model, effort: options.effort });
+  let configure = async (options) => ({ status: "READY", chatType: "REGULAR", model: options.model, effort: options.effort });
   const context = createContext({
     YOLOOrchestratorCore: Core,
     YOLOOrchestratorPreferences: Preferences,
@@ -81,7 +81,7 @@ test("toolbar binds the native observation to the exact reserved chat and same i
   assert.equal(bridge.injections[0].files[0], "picker.js");
   assert.equal(bridge.injections[1].target.documentIds[0], "document8");
   assert.deepEqual({ ...bridge.observed(), observedAt: undefined }, {
-    status: "READY", ...preferred, preferredUnavailable: false, observedAt: undefined,
+    status: "READY", chatType: "REGULAR", ...preferred, preferredUnavailable: false, observedAt: undefined,
     bindingKey: bridge.ticket, conversationUrl: url
   });
   assert.equal(bridge.run("view").state.pipelines[0].runs.task.status, "RESERVED");
@@ -97,7 +97,7 @@ test("a verified unavailable choice can use its explicit fallback but blockers c
   bridge.configure(async ({ model, effort }) => {
     choice.push(model);
     if (model === preferred.model) throw new Error("PREFERRED_UNAVAILABLE");
-    return { status: "READY", model, effort };
+    return { status: "READY", chatType: "REGULAR", model, effort };
   });
   await bridge.click();
   assert.deepEqual(choice, [preferred.model, alternative.model]);
@@ -109,4 +109,19 @@ test("a verified unavailable choice can use its explicit fallback but blockers c
   await bridge.click();
   assert.deepEqual(choice, [preferred.model]);
   assert.equal(bridge.observed().status, "USER_DRAFT");
+});
+
+
+test("toolbar preserves native mode readback and does not erase it when applying an explicit model fallback", async () => {
+  const bridge = fixture();
+  const modes = [];
+  bridge.configure(async ({ model, effort, chatType }) => {
+    modes.push(chatType);
+    if (model === preferred.model) throw new Error("PREFERRED_UNAVAILABLE");
+    return { status: "READY", chatType: "REGULAR", model, effort };
+  });
+  await bridge.click();
+  assert.deepEqual(modes, ["REGULAR", "REGULAR"]);
+  assert.equal(bridge.observed().chatType, "REGULAR");
+  assert.equal(bridge.observed().model, alternative.model);
 });

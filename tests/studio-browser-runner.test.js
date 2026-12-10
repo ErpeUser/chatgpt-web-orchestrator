@@ -30,12 +30,12 @@ function fixture(steps, options = {}, clock) {
     prepare: async job => {
       checked.push(structuredClone(job));
       if (preparation) return typeof preparation === "function" ? preparation(job) : preparation;
-      return { status: "READY", model: job.expected.model || "fixture-model", effort: job.expected.effort || "high",
+      return { status: "READY", chatType: "REGULAR", model: job.expected.model || "fixture-model", effort: job.expected.effort || "high",
         observedAt: now(), conversationUrl: job.url, tabId: job.url.charCodeAt(job.url.length - 1), documentId: "fixture" };
     },
-    send: async job => { if (sendCheck) await sendCheck(job); sent.push(structuredClone(job)); if (failure) throw new Error(failure); return { outcome: "SENT", proof: "Visible matching user turn", ...(job.kind === "HANDOFF" && { url: "https://chatgpt.com/c/replacement" }) }; },
+    send: async job => { const receipt = sendCheck && await sendCheck(job); sent.push(structuredClone(job)); if (failure) throw new Error(failure); return receipt || { outcome: "SENT", proof: "Visible matching user turn", ...(job.kind === "HANDOFF" && { url: "https://chatgpt.com/c/replacement" }) }; },
     observe: async job => {
-      const observed = observations.get(job.ticket);
+      const observed = observations.get(job.observationTicket ?? job.ticket);
       return typeof observed === "function" ? observed(job) : observed ?? (job.kind === "HANDOFF" ?
         { status: "ANSWERED", observedAt: now(), delivered: true, url: "https://chatgpt.com/c/replacement", text: "BINDUNG_BEREIT" } :
         { status: "THINKING", observedAt: now(), delivered: true });
@@ -113,7 +113,7 @@ test("model mismatch blocks sending and loading retries reuse the same reservati
   await h.runner.start("live"); await h.runner.tick(); await h.runner.tick();
   assert.equal(h.state().pipelines[0].agents.a.used, 1);
   assert.equal(h.sent.length, 0);
-  h.prepare({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now() });
+  h.prepare({ status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", observedAt: h.now() });
   await h.runner.tick();
   assert.equal(h.sent.length, 0);
 });
@@ -340,7 +340,7 @@ test("handoff keeps actual prepared destination identity and unlimited budgets t
   });
   await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
   h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
-  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+  h.prepare(job => ({ status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", observedAt: h.now(),
     conversationUrl: job.kind === "HANDOFF" ? "https://chatgpt.com/c/replacement" : job.url, tabId: 8, documentId: "handoff-destination" }));
   await h.runner.tick();
   const bootstrap = h.state().pipelines[0].agents.a.bootstrap;
@@ -354,7 +354,7 @@ test("final handoff authorization requires its claimed native document and prepa
   const h = fixture([{ id: "task", agent: "a", prompt: "Continue verified work" }], { reference: "https://chatgpt.com/space/page_checkpoint" });
   await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
   h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
-  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+  h.prepare(job => ({ status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", observedAt: h.now(),
     conversationUrl: job.kind === "HANDOFF" ? "https://chatgpt.com/c/replacement" : job.url, tabId: 8, documentId: "handoff-destination" }));
   const authorizations = [];
   h.onSend(async job => {
@@ -377,7 +377,7 @@ test("runner carries recorded visit identity through final handoff authorization
   const h = fixture([{ id: "task", agent: "a", prompt: "Continue verified work" }], { reference: "https://chatgpt.com/space/page_checkpoint" });
   await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
   h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
-  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+  h.prepare(job => ({ status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", observedAt: h.now(),
     conversationUrl: job.kind === "HANDOFF" ? "https://chatgpt.com/c/replacement" : job.url,
     tabId: 8, documentId: "handoff-destination", visitId: "visit-one" }));
   const authorizations = [], visits = [];
@@ -402,7 +402,7 @@ for (const status of ["UNKNOWN", "SENT"]) test(`runner handoff reconciliation fo
   const h = fixture([{ id: "task", agent: "a", prompt: "Continue verified work" }], { reference: "https://chatgpt.com/space/page_checkpoint" });
   await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
   h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
-  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+  h.prepare(job => ({ status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", observedAt: h.now(),
     conversationUrl: job.url, tabId: 8, documentId: "handoff-destination", visitId: "visit-one" }));
   if (status === "UNKNOWN") h.fail("Bootstrap receipt uncertain");
   await h.runner.tick();
@@ -697,4 +697,110 @@ test("stopped handoff reconciles its dispatched bootstrap without binding or sen
   assert.equal(h.state().pipelines[0].agents.a.generation, 2);
   assert.equal(h.sent.length, 3, "the explicit restart authorizes one continuation after binding");
   assert.equal(h.state().pipelines[0].agents.a.used, 3);
+});
+
+
+test("NEW target preparation respects selection and time before its first budget charge and send", async () => {
+  const h = fixture([{ id: "work", agent: "a", prompt: "New task", delayMs: 2000 },
+    { id: "later", agent: "b", prompt: "Not selected" }], { agents: ["a", "b"].map(id => ({ id, target: { kind: "NEW" }, budget: 2 })) }, 100000);
+  h.prepare(job => ({ status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high",
+    observedAt: h.now(), empty: true, conversationUrl: "https://chatgpt.com", tabId: 7, documentId: "created", visitId: "visit" }));
+  h.onSend(job => ({ outcome: "SENT", proof: "Matching receipt", url: "https://chatgpt.com/c/first-native",
+    tabId: job.tabId, documentId: job.documentId, visitId: job.visitId }));
+  await h.runner.start("live", { stepIds: ["work"] }); await h.runner.tick();
+  assert.equal(h.checked.length, 0); assert.equal(h.state().pipelines[0].agents.a.used, 0);
+  h.advance(2000); await h.runner.tick();
+  assert.equal(h.checked.filter(job => job.kind === "CREATE").length, 1);
+  assert.equal(h.checked[0].ticket, undefined, "creation has no fabricated send ticket");
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().pipelines[0].plan.agents[0].url, "https://chatgpt.com/c/first-native");
+  assert.equal(h.state().pipelines[0].agents.a.used, 1);
+  assert.equal(h.state().pipelines[0].plan.agents[1].binding, undefined);
+});
+
+test("competing Runners cannot duplicate pending native creation and StopAll revokes its final bind", { timeout: 3000 }, async () => {
+  const h = fixture([{ id: "work", agent: "a", prompt: "New task" }], { agents: [{ id: "a", target: { kind: "NEW" } }] });
+  let release, entered;
+  const pending = new Promise(resolve => { release = resolve; });
+  const waiting = new Promise(resolve => { entered = resolve; });
+  h.prepare(async job => { entered(job); await pending; return { status: "READY", chatType: "REGULAR", model: "fixture", effort: "high",
+    observedAt: h.now(), empty: true, conversationUrl: "https://chatgpt.com", tabId: 4, documentId: "d", visitId: "v" }; });
+  await h.runner.start("live"); const ticking = h.runner.tick();
+  const job = await waiting;
+  await h.create().tick();
+  assert.equal(h.checked.length, 1);
+  assert.equal(await h.runner.authorizeCreation(job.creationId, job.controlKey), true);
+  await h.runner.stopAll();
+  assert.equal(await h.runner.authorizeCreation(job.creationId, job.controlKey), false);
+  release(); await ticking;
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.state().pipelines[0].plan.agents[0].binding, undefined);
+  assert.equal(h.state().pipelines[0].agents.a.used, 0);
+});
+
+test("unknown native creation stays correlated after Runner reconstruction without another open", async () => {
+  const h = fixture([{ id: "work", agent: "a", prompt: "New task" }], { agents: [{ id: "a", target: { kind: "NEW" } }] });
+  h.prepare(async () => { throw new Error("Native create result lost"); });
+  await h.runner.start("live"); await h.runner.tick(); await h.create().tick(); await h.create().tick();
+  assert.equal(h.checked.length, 1);
+  assert.equal(h.state().pipelines[0].agents.a.used, 0);
+  assert.ok(h.state().pipelines[0].agents.a.creation.id);
+  assert.equal((await h.runner.status()).pipelines.live.issueCode, "CREATION_PENDING");
+});
+
+
+test("OBSERVE consumes an ordinary current or next completed manual turn without any send reservation", async () => {
+  for (const observeWhen of ["CURRENT_COMPLETED", "NEXT_COMPLETED"]) {
+    const h = fixture([{ id: "read", agent: "a", action: "OBSERVE", observeWhen, completion: "RESPONSE" }]);
+    const answer = { status: "ANSWERED", observedAt: h.now(), replyId: "manual-answer-1", replySequence: 1,
+      text: "Manual native answer", proof: "Visible completed manual answer" };
+    h.observations.set(undefined, answer);
+    await h.runner.start("live"); await h.runner.tick();
+    assert.ok(h.state().pipelines[0].runs.read, JSON.stringify(await h.runner.status()));
+    if (observeWhen === "NEXT_COMPLETED") {
+      assert.equal(h.state().pipelines[0].runs.read.status, "OBSERVING");
+      const token = h.state().pipelines[0].runs.read.observationTicket;
+      h.observations.set(token, { ...answer, observedAt: h.now(), replyId: "manual-answer-2", replySequence: 2, text: "Next native answer" });
+      delete h.saved.jobs[token]; // Core owns the epoch even if the derived runtime job was not saved.
+      await h.create().tick();
+    }
+    assert.equal(h.state().pipelines[0].runs.read.status, "SUCCESS");
+    assert.equal(h.state().pipelines[0].agents.a.used, 0);
+    assert.equal(h.state().pipelines[0].sequence, 0);
+    assert.equal(h.sent.length, 0);
+    assert.equal(h.checked.every(job => job.kind === "OBSERVE"), true);
+  }
+});
+
+
+test("temporary helper requests block the legacy durable handoff without conversion or another charge", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Task" }], { reference: "checkpoint", preferences: { helperChatType: "TEMPORARY" } });
+  await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
+  const source = h.sent[0];
+  h.observations.set(source.ticket, { status: "CONTEXT", delivered: true, observedAt: h.now(), proof: source.url });
+  await h.runner.tick(); await h.create().tick();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().pipelines[0].agents.a.used, 1);
+  assert.equal(h.state().pipelines[0].plan.agents[0].url, source.url);
+  assert.equal((await h.runner.status()).jobs[source.ticket].issueCode, "TEMPORARY_HANDOFF_UNAVAILABLE");
+});
+
+
+test("an ambiguous first NEW send promotes the later matching receipt into the derived Runner job without refreshing authority", async () => {
+  const h = fixture([{ id: "work", agent: "a", prompt: "New task" }], { agents: [{ id: "a", target: { kind: "NEW" }, budget: 2 }] });
+  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", chatType: "REGULAR",
+    observedAt: h.now(), empty: true, conversationUrl: "https://chatgpt.com", tabId: 7, documentId: "created", visitId: "visit" }));
+  h.fail("Native return lost after click");
+  await h.runner.start("live"); await h.runner.tick();
+  const sent = h.sent[0], controlKey = (await h.runner.status()).jobs[sent.ticket].controlKey;
+  h.observations.set(sent.ticket, { status: "THINKING", delivered: true, observedAt: h.now(),
+    url: "https://chatgpt.com/c/observed-later", tabId: 7, documentId: "created", visitId: "visit" });
+  h.fail(null); const restarted = h.create(); await restarted.tick();
+  const job = (await restarted.status()).jobs[sent.ticket];
+  assert.equal(job.url, "https://chatgpt.com/c/observed-later");
+  assert.equal(job.binding.url, job.url);
+  assert.equal(job.controlKey, controlKey);
+  assert.equal(job.proposalControlKey, sent.proposalControlKey);
+  assert.equal(h.state().pipelines[0].agents.a.used, 1);
+  assert.equal(h.sent.length, 1);
 });

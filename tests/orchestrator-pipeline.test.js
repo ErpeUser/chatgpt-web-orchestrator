@@ -41,7 +41,7 @@ function runner(config = plan(), { activate = true } = {}) {
     return run("reserve", { step, revision: 1, confirmed: true, ...extra }).ticket;
   }
   function send(ticket, extra = {}) {
-    const observation = { bindingKey: ticket, observedAt: time, status: "READY", model: "model-fixture", effort: "standard" };
+    const observation = { bindingKey: ticket, observedAt: time, status: "READY", chatType: "REGULAR", model: "model-fixture", effort: "standard" };
     run("begin", { ticket, observation, confirmed: true });
     run("delivery", { ticket, outcome: "SENT", proof: "Visible outgoing turn", confirmed: true });
     if (extra.result) run("result", { ticket, outcome: extra.result, proof: "Verified result", confirmed: true });
@@ -69,7 +69,7 @@ test("one graph supports sequential, parallel and event-driven work without a pr
 test("unknown send survives persistence and blocks a replacement without stopping another group", () => {
   const { run, reserve, send } = runner();
   const first = reserve("first");
-  run("begin", { ticket: first, observation: { bindingKey: first, observedAt: 1000, status: "READY", model: "model-fixture", effort: "standard" }, confirmed: true });
+  run("begin", { ticket: first, observation: { bindingKey: first, observedAt: 1000, status: "READY", chatType: "REGULAR", model: "model-fixture", effort: "standard" }, confirmed: true });
   run("delivery", { ticket: first, outcome: "UNKNOWN", confirmed: true });
   assert.deepEqual(run("view").ready, ["parallel"]);
   assert.throws(() => run("begin", { ticket: first, confirmed: true }), /Reservier|Zustellung/i);
@@ -110,7 +110,7 @@ test("a confirmed AI preference change invalidates the previously selected effor
   config.steps[0].preferences = { effort: "high" };
   run("update", { revision: 1, plan: config, origin: "AI", confirmed: true });
   assert.equal(run("view").steps[0].expected.effort, "high");
-  const observation = { bindingKey: ticket, observedAt: 1000, status: "READY", model: "fixture-model", effort: "medium" };
+  const observation = { bindingKey: ticket, observedAt: 1000, status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "medium" };
   assert.throws(() => run("begin", { ticket, observation, confirmed: true }), /EFFORT_MISMATCH/);
   run("begin", { ticket, observation: { ...observation, effort: "high" }, confirmed: true });
 });
@@ -128,7 +128,7 @@ test("simulated days of bounded retries and restarts keep compact outcomes and n
   let now = 1000;
   for (const [index, step] of config.steps.entries()) {
     const ticket = reserve(step.id, { now });
-    const observe = id => ({ bindingKey: id, observedAt: now, status: "READY", model: "fixture-model", effort: "standard" });
+    const observe = id => ({ bindingKey: id, observedAt: now, status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "standard" });
     run("begin", { ticket, observation: observe(ticket), now, confirmed: true });
     let active = ticket;
     if (index % 2 === 0) {
@@ -355,7 +355,7 @@ test("a persisted OBSERVE action cannot recover or begin an old send reservation
   const view = Core.apply(saved, { type: "pipeline/view", pipelineId: "demo", includeReservedDrafts: true, now: 1000 });
   assert.deepEqual(view.reservedDrafts, []);
   assert.throws(() => Core.apply(saved, { type: "pipeline/begin", pipelineId: "demo", ticket, confirmed: true, now: 1000,
-    observation: { status: "READY", bindingKey: ticket, observedAt: 1000, model: "fixture", effort: "standard" } }), /nicht zur Zustellung/);
+    observation: { status: "READY", chatType: "REGULAR", bindingKey: ticket, observedAt: 1000, model: "fixture", effort: "standard" } }), /nicht zur Zustellung/);
 });
 
 test("planned targets do not claim a physical chat and configured physical chats may be shared", () => {

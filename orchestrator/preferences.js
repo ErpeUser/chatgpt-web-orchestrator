@@ -24,7 +24,8 @@
   const defaults = { execution: "AUTO", chatType: "REGULAR", approval: { mode: "MANUAL" },
     autoHandoff: false, resumeOnRestart: false, helperChatType: "REGULAR", helperDisposition: "KEEP" };
   const blockers = new Set(["PLATFORM_LIMIT", "AUTH_REQUIRED", "OFFLINE", "BUSY", "USER_DRAFT", "UI_CHANGED",
-    "PREFERRED_UNAVAILABLE", "MODEL_MISMATCH", "EFFORT_MISMATCH"]);
+    "PREFERRED_UNAVAILABLE", "MODEL_MISMATCH", "EFFORT_MISMATCH", "CHAT_TYPE_UNAVAILABLE", "CHAT_TYPE_MISMATCH",
+    "PERSONALIZATION_UNAVAILABLE", "PERSONALIZATION_MISMATCH", "CONTROL_REVOKED", "MANUAL_INPUT"]);
   const maxCheckAge = 15000;
 
   function option(value, field) {
@@ -126,6 +127,17 @@
     const desired = fallback ? { ...primary, ...alternative } : primary;
     const mismatch = keys.find(key => desired[key] && desired[key] !== selected[key]);
     if (mismatch) return blocked(mismatch === "model" ? "MODEL_MISMATCH" : "EFFORT_MISMATCH");
+    if (expected?.chatType != null || observation.chatType != null) {
+      if (!["REGULAR", "TEMPORARY"].includes(observation.chatType)) return blocked("CHAT_TYPE_UNAVAILABLE");
+      if (expected?.chatType && expected.chatType !== observation.chatType) return blocked("CHAT_TYPE_MISMATCH");
+      selected.chatType = observation.chatType;
+    }
+    if (expected?.temporaryPersonalization != null || observation.temporaryPersonalization != null) {
+      if (!["PERSONALIZED", "UNPERSONALIZED"].includes(observation.temporaryPersonalization)) return blocked("PERSONALIZATION_UNAVAILABLE");
+      if (selected.chatType !== "TEMPORARY" || expected?.temporaryPersonalization &&
+        expected.temporaryPersonalization !== observation.temporaryPersonalization) return blocked("PERSONALIZATION_MISMATCH");
+      selected.temporaryPersonalization = observation.temporaryPersonalization;
+    }
     return { ok: true, reason: null, selected, fallback };
   }
 

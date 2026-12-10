@@ -39,7 +39,7 @@ function harness(config = plan()) {
   run("add", { plan: config });
   run("control", { status: "READY" });
   const inspect = () => run("view");
-  const observe = (ticket, fields = {}) => ({ bindingKey: ticket, observedAt: now, status: "READY", model, effort, ...fields });
+  const observe = (ticket, fields = {}) => ({ bindingKey: ticket, observedAt: now, status: "READY", chatType: "REGULAR", model, effort, ...fields });
   const reserve = (step = "research", fields = {}) => run("reserve", { step, revision: inspect().revision, ...fields });
   const begin = (ticket, fields) => run("begin", { ticket, observation: observe(ticket, fields) });
   const delivery = (ticket, outcome = "SENT") => run("delivery", { ticket, outcome, proof: "Visible outgoing turn" });

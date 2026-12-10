@@ -88,7 +88,7 @@ test("manual clipboard dispatch releases the real Store lock before its native p
   const h = await fixture({ reserve: true, clipboard: () => { entered(); return waiting; } });
   h.actions.select("first");
   const form = h.get("pipeline-begin");
-  form.values = { url: "https://chatgpt.com/c/ui-a", model: "fixture-model", effort: "high", confirmed: true };
+  form.values = { url: "https://chatgpt.com/c/ui-a", model: "fixture-model", effort: "high", chatType: "REGULAR", confirmed: true };
   form.listeners.submit({ preventDefault() {}, currentTarget: form });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal((await h.store.run({ type: "read" })).state.pipelines[0].runs.first.status, "SUBMITTING", h.get("pipeline-feedback").textContent);

@@ -75,10 +75,12 @@
     function makeJob(view, stepId, ticket, draft, manualApproved = false) {
       const step = view.config.steps.find(entry => entry.id === stepId);
       const run = find(view.state, view.config.id)?.runs[stepId];
+      const target = view.config.agents.find(agent => agent.id === step.agent);
       const edges = [...view.config.steps.flatMap(other => other.needs),
         ...Object.values(view.config.groupTriggers ?? {}).flatMap(trigger => trigger.needs)];
       return { ticket, pipelineId: view.config.id, step: stepId, agent: step.agent, completion: step.completion,
-        phase: "RESERVED", url: draft.url, createdAt: now(), manualApproved,
+        phase: "RESERVED", url: draft.url, target: target.target, binding: target.binding, projectUrl: target.binding?.projectUrl ?? target.target.projectUrl ?? view.config.projectUrl,
+        createdAt: now(), manualApproved,
         revision: draft.revision ?? JSON.parse(ticket)[1], proposalControlKey: draft.proposalControlKey ?? run?.proposalControlKey,
         contract: {
           targets: view.config.steps.filter(other => other.promptSources?.some(source => source.type === "RESULT" && source.step === stepId)).map(other => other.id),
@@ -91,11 +93,13 @@
 
     function attachHandoff(runtime, pipeline, source, bootstrap, expected) {
       source.handoffTicket = bootstrap.ticket;
+      const target = pipeline.plan.agents.find(agent => agent.id === source.agent);
+      const projectUrl = target.binding?.projectUrl ?? target.target.projectUrl ?? pipeline.plan.projectUrl;
       const job = { kind: "HANDOFF", ticket: bootstrap.ticket, pipelineId: source.pipelineId, step: source.step,
         agent: source.agent, sourceTicket: source.ticket, sourceUrl: source.url, sourceGeneration: bootstrap.generation,
         checkpoint: { step: source.step, generation: bootstrap.generation, ticket: source.ticket, reference: bootstrap.checkpoint },
-        expected, completion: "RESPONSE", projectUrl: pipeline.plan.projectUrl,
-        url: pipeline.plan.projectUrl || "https://chatgpt.com/", phase: bootstrap.status === "RESERVED" ? "RESERVED" : "OBSERVING",
+        expected, completion: "RESPONSE", projectUrl,
+        url: projectUrl || "https://chatgpt.com/", phase: bootstrap.status === "RESERVED" ? "RESERVED" : "OBSERVING",
         manualApproved: source.manualApproved, createdAt: bootstrap.reservedAt };
       runtime.jobs[job.ticket] ??= job;
       delete runtime.handoffs[source.ticket];
@@ -159,6 +163,69 @@
       return action(undefined, "stopAll");
     }
 
+    async function creationProgress(creationId, progress) {
+      const { state } = await read();
+      for (const pipeline of state.pipelines) {
+        const creation = Object.values(pipeline.agents).find(agent => agent.creation?.id === creationId)?.creation;
+        if (creation) return action(pipeline.plan.id, "targetProgress", { step: creation.step, creationId, progress });
+      }
+      throw Object.assign(new Error("CREATION_STALE"), { code: "CREATION_STALE" });
+    }
+
+    async function authorizeCreation(creationId, control) {
+      const runtime = await load();
+      return store.inspect(state => state.pipelines.some(pipeline => {
+        if (isCanceled(pipeline.plan.id) || !configuration(runtime, pipeline.plan.id).enabled) return false;
+        const creation = Object.values(pipeline.agents).find(agent => agent.creation?.id === creationId)?.creation;
+        const step = creation && pipeline.plan.steps.find(step => step.id === creation.step);
+        if (!step || creation.phase !== "DISPATCHED" || creation.controlKey !== control ||
+          control !== Pipeline.controlKey(state, pipeline, step) || !Pipeline.canAct(state, pipeline, step)) return false;
+        const view = core.apply(state, { type: "pipeline/view", pipelineId: pipeline.plan.id, now: now() });
+        return view.creationReady.includes(step.id) && (view.execution.stepIds?.includes(step.id) ||
+          view.steps.find(row => row.id === step.id).execution !== "MANUAL");
+      }));
+    }
+
+    async function prepareTarget(runtime, view, stepId) {
+      const pipeline = find(view.state, view.config.id);
+      const row = view.steps.find(step => step.id === stepId);
+      if (!view.execution.stepIds?.includes(stepId) && row.execution === "MANUAL") return;
+      const target = view.config.agents.find(agent => agent.id === row.agent);
+      const agent = pipeline.agents[row.agent];
+      const previous = agent.creation;
+      const controlKey = Pipeline.controlKey(view.state, pipeline, view.config.steps.find(step => step.id === stepId));
+      const { creation } = await action(view.config.id, "createTarget", { step: stepId,
+        creationId: previous?.id ?? owner(), generation: agent.generation, controlKey });
+      const job = { kind: "CREATE", creationId: creation.id, pipelineId: view.config.id, step: stepId, agent: row.agent,
+        generation: agent.generation, target: target.target, expected: row.expected, controlKey,
+        projectUrl: creation.projectUrl ?? target.target.projectUrl ?? view.config.projectUrl,
+        url: creation.projectUrl ?? target.target.projectUrl ?? view.config.projectUrl ?? "https://chatgpt.com/",
+        ...Object.fromEntries(["tabId", "documentId", "visitId", "projectSubmitted", "chatOpened", "modeSubmitted"].filter(key => creation[key] != null).map(key => [key, creation[key]])) };
+      if (!await authorizeCreation(creation.id, controlKey)) return;
+      const prepared = await driver.prepare(job);
+      const progress = Object.fromEntries(["tabId", "documentId", "visitId", "projectUrl"].filter(key => prepared[key] != null).map(key => [key, prepared[key]]));
+      if (prepared.status !== "READY") {
+        Object.assign(progress, { phase: prepared.status === "LOADING" || prepared.status === "TRANSITION" ? "WAITING" : "BLOCKED",
+          reasonCode: prepared.reasonCode ?? prepared.status });
+        await creationProgress(creation.id, progress);
+        Object.assign(configuration(runtime, view.config.id), { issue: prepared.status, issueCode: progress.reasonCode });
+        if (["USER_DRAFT", "MANUAL_INPUT"].includes(prepared.status)) await action(view.config.id, "control", {
+          agent: row.agent, status: "PAUSED", sourceStep: stepId, controlKey });
+        return;
+      }
+      await creationProgress(creation.id, progress);
+      if (!await authorizeCreation(creation.id, controlKey)) return;
+      await action(view.config.id, "bind", { step: stepId, agent: row.agent, generation: agent.generation,
+        creationId: creation.id, controlKey, observation: prepared });
+    }
+
+    function refreshJobBinding(job, state) {
+      if (!job.binding?.documentUrl) return;
+      const target = find(state, job.pipelineId).plan.agents.find(agent => agent.id === job.agent);
+      job.binding = target.binding;
+      job.url = target.url ?? target.binding.documentUrl;
+    }
+
     async function deliver(runtime, job, draft) {
       if (isCanceled(job.pipelineId)) return;
       const currentView = await action(job.pipelineId, "view");
@@ -197,19 +264,65 @@
       let receipt;
       try {
         receipt = !await authorize(job.ticket, job.url, "SEND", job.controlKey) ?
-          { outcome: "NOT_SENT", proof: "CONTROL_REVOKED" } : await driver.send({ ...job, selected: { model: prepared.model, effort: prepared.effort },
+          { outcome: "NOT_SENT", proof: "CONTROL_REVOKED" } : await driver.send({ ...job, selected: { model: prepared.model, effort: prepared.effort, chatType: prepared.chatType, temporaryPersonalization: prepared.temporaryPersonalization },
           text: managedPrompt(draft.text, job.ticket, job.completion, job.contract) });
       } catch (error) { receipt = { outcome: "UNKNOWN", proof: String(error.message).slice(0, 512) }; }
       const outcome = ["SENT", "NOT_SENT"].includes(receipt.outcome) ? receipt.outcome : "UNKNOWN";
-      await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome, proof: receipt.proof || "Zustellung nicht eindeutig beobachtet.",
-        ...(job.kind === "HANDOFF" && { conversationUrl: receipt.url, tabId: receipt.tabId ?? job.tabId,
+      const { state } = await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome, proof: receipt.proof || "Zustellung nicht eindeutig beobachtet.",
+        ...((job.kind === "HANDOFF" || job.binding?.documentUrl) && { conversationUrl: receipt.url, tabId: receipt.tabId ?? job.tabId,
           documentId: receipt.documentId ?? job.documentId, visitId: receipt.visitId ?? job.visitId }) });
       job.phase = outcome === "NOT_SENT" ? "DONE" : "OBSERVING";
       if (receipt.url) job.observedUrl = receipt.url;
+      if (outcome === "SENT") refreshJobBinding(job, state);
       await save(runtime);
     }
 
+    function observationJob(view, stepId, observationTicket) {
+      const pipeline = find(view.state, view.config.id);
+      const step = view.config.steps.find(step => step.id === stepId), row = view.steps.find(step => step.id === stepId);
+      const target = view.config.agents.find(agent => agent.id === step.agent);
+      return { kind: "OBSERVE", pipelineId: view.config.id, step: stepId, agent: step.agent, target: target.target, binding: target.binding,
+        url: target.url ?? target.binding?.documentUrl, expected: row.expected, ...(observationTicket && { observationTicket }),
+        controlKey: Pipeline.controlKey(view.state, pipeline, step) };
+    }
+
+    async function observeOnly(runtime, job) {
+      const { state } = await read(), pipeline = find(state, job.pipelineId);
+      const run = pipeline.runs[job.step];
+      if (run?.observationTicket !== job.observationTicket || terminal(run)) { delete runtime.jobs[job.observationTicket]; return; }
+      if (run.status !== "OBSERVING") return;
+      const step = pipeline.plan.steps.find(step => step.id === job.step);
+      if (!step || !Pipeline.canAct(state, pipeline, step)) return;
+      const view = core.apply(state, { type: "pipeline/view", pipelineId: job.pipelineId, now: now() });
+      if (!view.execution.stepIds?.includes(job.step) && view.steps.find(row => row.id === job.step).execution === "MANUAL") return;
+      job.controlKey = Pipeline.controlKey(state, pipeline, step);
+      const observed = await observeTarget(job);
+      if (!observed || ["LOADING", "BINDING_CHANGED"].includes(observed.status)) return;
+      await action(job.pipelineId, "observed", { observationTicket: job.observationTicket, controlKey: job.controlKey,
+        observation: { ...observed, bindingKey: job.observationTicket },
+        ...(observed.status === "ANSWERED" && observed.text?.trim() && { output: { text: observed.text } }) });
+    }
+
+    async function startObservation(runtime, view, stepId) {
+      const row = view.steps.find(step => step.id === stepId);
+      if (!view.execution.stepIds?.includes(stepId) && row.execution === "MANUAL") return;
+      const job = observationJob(view, stepId);
+      const prepared = await driver.prepare({ ...job });
+      for (const key of ["tabId", "documentId", "visitId"]) if (prepared[key] != null) job[key] = prepared[key];
+      if (prepared.status !== "READY") {
+        Object.assign(configuration(runtime, job.pipelineId), { issue: prepared.status, issueCode: prepared.reasonCode ?? prepared.status }); return;
+      }
+      const observed = await observeTarget(job);
+      if (!observed || ["LOADING", "BINDING_CHANGED"].includes(observed.status)) return;
+      const result = await action(job.pipelineId, "observe", { step: stepId, revision: view.revision, controlKey: job.controlKey,
+        observation: { ...observed, bindingKey: row.physicalKey },
+        ...(observed.status === "ANSWERED" && observed.text?.trim() && { output: { text: observed.text } }) });
+      job.observationTicket = result.observationTicket;
+      runtime.jobs[job.observationTicket] = job;
+    }
+
     async function observe(runtime, job, pipeline) {
+      if (job.kind === "OBSERVE") return observeOnly(runtime, job, pipeline);
       if (job.kind === "HANDOFF") return advanceHandoff(runtime, job, pipeline);
       let run = pipeline.runs[job.step];
       if (run?.ticket !== job.ticket || terminal(run)) { delete runtime.jobs[job.ticket]; return; }
@@ -230,7 +343,9 @@
       }
       if (["SUBMITTING", "UNKNOWN"].includes(run.status)) {
         if (observed.delivered) {
-          await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome: "SENT", proof: observed.proof || "Exakte Ticket-Nachricht im Zielchat beobachtet." });
+          const { state } = await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome: "SENT", proof: observed.proof || "Exakte Ticket-Nachricht im Zielchat beobachtet.",
+            ...(job.binding?.documentUrl && { conversationUrl: observed.url, tabId: job.tabId, documentId: job.documentId, visitId: job.visitId }) });
+          refreshJobBinding(job, state);
           run = { ...run, status: "WORKING" };
         } else {
           if (run.status === "SUBMITTING") await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome: "UNKNOWN" });
@@ -317,6 +432,13 @@
       const step = pipeline.plan.steps.find(entry => entry.id === source.step);
       const agent = pipeline.agents[source.agent];
       if (agent.status !== "READY" || !await authorize(source.ticket, source.url, "HANDOFF", source.controlKey)) return;
+      const view = await action(source.pipelineId, "view");
+      const expected = view.steps.find(row => row.id === source.step).expected;
+      if (expected.chatType === "TEMPORARY" || expected.helperChatType === "TEMPORARY") {
+        source.issueCode = "TEMPORARY_HANDOFF_UNAVAILABLE";
+        source.issue = "Temporärer Ersatzchat braucht eine bestätigte native Wiederaufnahme; die bestehende Chatbindung bleibt erhalten.";
+        return;
+      }
       const currentRun = pipeline.runs[source.step];
       const saved = settings.checkpoints?.[source.agent];
       const matching = saved?.ticket === source.ticket && saved.step === source.step && saved.generation === agent.generation && saved.scope === currentRun?.scope;
@@ -422,6 +544,14 @@
             delete runtime.reservations[key];
           } catch { /* Retain the durable intent if storage is temporarily unavailable. */ }
         }
+        const snapshot = await read();
+        for (const pipeline of snapshot.state.pipelines) {
+          if (!configuration(runtime, pipeline.plan.id).enabled) continue;
+          const view = core.apply(snapshot.state, { type: "pipeline/view", pipelineId: pipeline.plan.id, now: now() });
+          for (const row of view.steps) if (row.observationTicket && row.status === "OBSERVING") {
+            runtime.jobs[row.observationTicket] ??= observationJob(view, row.id, row.observationTicket);
+          }
+        }
         await save(runtime);
         for (const job of Object.values(runtime.jobs)) {
           try {
@@ -439,6 +569,19 @@
             await action(pipelineId, "schedule");
             view = await action(pipelineId, "view", { includeReservedDrafts: true });
           } catch { continue; }
+          for (const stepId of view.creationReady ?? []) {
+            try {
+              const fresh = await action(pipelineId, "view");
+              if (fresh.creationReady.includes(stepId)) await prepareTarget(runtime, fresh, stepId);
+            } catch (error) { reportIssue(settings, error); }
+          }
+          view = await action(pipelineId, "view", { includeReservedDrafts: true });
+          for (const stepId of view.observeReady ?? []) {
+            try {
+              const fresh = await action(pipelineId, "view");
+              if (fresh.observeReady.includes(stepId)) await startObservation(runtime, fresh, stepId);
+            } catch (error) { reportIssue(settings, error); }
+          }
           // Resume only reservations owned by this runner; manual drafts stay manual.
           for (const { ticket, draft } of view.reservedDrafts ?? []) {
             const job = runtime.jobs[ticket];
@@ -475,7 +618,7 @@
         for (const [ticket, job] of Object.entries(runtime.jobs)) {
           if (job.kind === "HANDOFF") continue;
           const run = find(state, job.pipelineId)?.runs[job.step];
-          if (job.phase === "DONE" || run?.ticket !== ticket || terminal(run)) delete runtime.jobs[ticket];
+          if (job.phase === "DONE" || (job.kind === "OBSERVE" ? run?.observationTicket : run?.ticket) !== ticket || terminal(run)) delete runtime.jobs[ticket];
         }
         await save(runtime);
         const wakes = [];
@@ -522,7 +665,7 @@
       });
     }
 
-    return Object.freeze({ start, pause, stopAll, tick, authorize, status: load });
+    return Object.freeze({ start, pause, stopAll, tick, authorize, authorizeCreation, creationProgress, status: load });
   }
   return Object.freeze({ create, parseReply, managedPrompt });
 });

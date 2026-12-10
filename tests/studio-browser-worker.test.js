@@ -119,25 +119,25 @@ function fixture({ omittedFiles = [], url = defaultUrl, clock } = {}) {
         if (details.files.includes("browser-page.js")) assert.equal(typeof page.YOLOStudioPage?.send, "function", "the injected package establishes its public page protocol");
         page.YOLOOrchestratorPicker = { configure: async options => {
           await hooks.picker?.(options, clone(tab));
-          return { status: "READY", model: options.model || "fixture-model", effort: options.effort || "high" };
+          return { status: "READY", chatType: "REGULAR", model: options.model || "fixture-model", effort: options.effort || "high" };
         } };
         // These are responses at the Chrome scripting boundary, not a browser/DOM simulation.
         page.YOLOStudioPage = {
           prepare: async job => {
             const result = await hooks.prepare?.(clone(job), clone(tab));
-            return result ?? { status: "READY", model: job.expected.model || "fixture-model",
+            return result ?? { status: "READY", chatType: "REGULAR", model: job.expected.model || "fixture-model",
               effort: job.expected.effort || "high", observedAt: Clock.now() };
           },
           send: async job => {
             await hooks.beforeSend?.(clone(job), clone(tab));
             const authorization = await message({ type: "studio/authorize", ticket: job.ticket, url: job.url, controlKey: job.controlKey }, senderFor(tab));
             if (!authorization?.allowed) return { outcome: "NOT_SENT", proof: "Page boundary received no authorization" };
-            if (job.kind === "HANDOFF") {
+            if (job.kind === "HANDOFF" || job.binding?.documentUrl && job.expected?.chatType !== "TEMPORARY") {
               const project = job.projectUrl && new URL(job.projectUrl).pathname.replace(/\/project$/, "");
               tab.url = `https://chatgpt.com${project || ""}/c/replacement-${tab.id}`;
             }
             sent.push({ ...clone(job), observedUrl: tab.url });
-            return { outcome: "SENT", proof: "Fixture matching user turn", url: tab.url };
+            return { outcome: "SENT", proof: "Fixture matching user turn", url: tab.url, tabId: tab.id, documentId: tab.documentId, visitId: job.visitId };
           },
           observe: async job => {
             const delivered = sent.some(entry => entry.ticket === job.ticket && entry.observedUrl === tab.url);
@@ -468,4 +468,55 @@ test("VM ordinary observation retains refreshed document identity for notificati
   assert.equal(pipeline.runs.task.ticket, original.ticket);
   assert.equal(pipeline.agents.author.used, 1);
   assert.equal(h.sent.length, 1, "ordinary receipt reconciliation after reload does not resend");
+});
+
+
+test("VM NEW target opens only its claimed native document and promotes the first observed receipt", async () => {
+  const h = fixture();
+  await h.add({ agents: [{ id: "author", target: { kind: "NEW" }, budget: 2 }] });
+  h.hooks.prepare = (job, tab) => ({ status: "READY", empty: true, model: "fixture-model", effort: "high", chatType: "REGULAR",
+    observedAt: Date.now(), conversationUrl: tab.url.replace(/\/$/, ""), visitId: "new-visit" });
+  await h.message({ type: "studio/start", pipelineId: "worker" }); await h.drain();
+  assert.equal(h.sent.length, 1);
+  assert.notEqual(h.sent[0].tabId, 1, "never borrows an unrelated existing tab");
+  const state = await h.state();
+  assert.match(state.pipelines[0].plan.agents[0].url, /\/c\/replacement-/);
+  assert.equal(state.pipelines[0].agents.author.used, 1);
+  assert.equal(state.pipelines[0].plan.agents[0].binding.visitId, "new-visit");
+});
+
+test("VM closed temporary targets never reopen a home URL or switch to another same-URL document", async () => {
+  const h = fixture({ url: "https://chatgpt.com/" });
+  await h.add({ agents: [{ id: "author", target: { kind: "NEW" }, preferences: { chatType: "TEMPORARY" }, budget: 2 }] });
+  h.hooks.prepare = (_job, tab) => ({ status: "READY", empty: true, model: "fixture-model", effort: "high", chatType: "TEMPORARY",
+    observedAt: Date.now(), conversationUrl: tab.url.replace(/\/$/, ""), visitId: "temporary-visit" });
+  await h.message({ type: "studio/start", pipelineId: "worker" }); await h.drain();
+  assert.equal(h.sent.length, 1);
+  const id = h.sent[0].tabId;
+  assert.notEqual(id, 1);
+  h.tabs.delete(id);
+  const count = h.tabs.size;
+  await h.pulse(); await h.pulse();
+  assert.equal(h.tabs.size, count);
+  assert.equal(h.sent.length, 1);
+  assert.equal((await h.state()).pipelines[0].plan.agents[0].url, undefined);
+});
+
+
+test("VM two temporary chats sharing the home URL retain separate actual documents and single charges", async () => {
+  const h = fixture({ url: "https://chatgpt.com/" });
+  await h.add({ concurrency: 2, agents: ["author", "second"].map(id => ({ id, target: { kind: "NEW" }, preferences: { chatType: "TEMPORARY" }, budget: 1 })),
+    steps: ["author", "second"].map(agent => ({ id: agent, agent, prompt: "Work in this temporary chat" })) });
+  h.hooks.prepare = (_job, tab) => ({ status: "READY", empty: true, model: "fixture-model", effort: "high", chatType: "TEMPORARY",
+    observedAt: Date.now(), conversationUrl: tab.url.replace(/\/$/, ""), visitId: "same-native-visit-label" });
+  await h.message({ type: "studio/start", pipelineId: "worker" }); await h.drain();
+  assert.equal(h.sent.length, 2);
+  assert.notEqual(h.sent[0].tabId, h.sent[1].tabId);
+  assert.notEqual(h.sent[0].documentId, h.sent[1].documentId);
+  assert.equal(h.sent[0].observedUrl, h.sent[1].observedUrl);
+  await h.pulse();
+  const pipeline = (await h.state()).pipelines[0];
+  assert.equal(pipeline.agents.author.used, 1); assert.equal(pipeline.agents.second.used, 1);
+  assert.equal(pipeline.plan.agents.every(agent => !agent.url && !agent.chatId), true);
+  assert.equal(h.sent.length, 2);
 });

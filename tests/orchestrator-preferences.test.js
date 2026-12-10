@@ -30,9 +30,9 @@ test("fallback must come from a user layer, respect locks, and require observed 
   assert.deepEqual(Preferences.resolve({ agent: standard, task: { fallback: extra } }), { ...defaults, ...standard });
   assert.deepEqual(Preferences.resolve({ agent: { ...standard, fallback: extra }, locked: { model: "model-a" } }), { ...defaults, ...standard });
   const expected = Preferences.resolve({ project: { ...standard, fallback: extra } });
-  assert.equal(check(expected, extra).reason, "MODEL_MISMATCH");
-  const accepted = check(expected, { ...extra, preferredUnavailable: true });
-  assert.deepEqual(accepted, { ok: true, reason: null, selected: extra, fallback: true });
+  assert.equal(check(expected, { ...extra, chatType: "REGULAR" }).reason, "MODEL_MISMATCH");
+  const accepted = check(expected, { ...extra, chatType: "REGULAR", preferredUnavailable: true });
+  assert.deepEqual(accepted, { ok: true, reason: null, selected: { ...extra, chatType: "REGULAR" }, fallback: true });
   assert.equal(check(expected, { ...extra, preferredUnavailable: true, effort: "medium" }).reason, "EFFORT_MISMATCH");
 });
 
@@ -93,7 +93,7 @@ test("workflow settings inherit each nested field in group order and preserve fa
   assert.deepEqual(resolved.approval, { mode: "DELEGATE", agentId: "project-reviewer", includeVisibleThinking: false });
 });
 
-test("locked nested settings cannot be expanded and native verification only checks model and effort", () => {
+test("locked nested settings cannot be expanded and native verification checks mode without conflating workflow controls", () => {
   const resolved = Preferences.resolve({
     global: { ...standard, recovery: { reload: true, maxReloads: 4 }, approval: { mode: "ALLOW", includeVisibleThinking: true } },
     task: { autoHandoff: true, resumeOnRestart: true, recovery: { maxReloads: 8 } },
@@ -103,7 +103,7 @@ test("locked nested settings cannot be expanded and native verification only che
   assert.equal(resolved.resumeOnRestart, false);
   assert.deepEqual(resolved.recovery, { reload: true, maxReloads: 0 });
   assert.deepEqual(resolved.approval, { mode: "MANUAL", includeVisibleThinking: false });
-  assert.deepEqual(check(resolved), { ok: true, reason: null, selected: standard, fallback: false });
+  assert.deepEqual(check(resolved, { chatType: "REGULAR" }), { ok: true, reason: null, selected: { ...standard, chatType: "REGULAR" }, fallback: false });
 });
 
 test("unconfigured automation stays opt-in and inherited prototype settings cannot grant it", () => {
@@ -130,4 +130,16 @@ test("permission locks cap allowances without forcing automation or expanding a 
   assert.deepEqual(resolved.approval, { mode: "MANUAL", includeVisibleThinking: false });
   assert.equal(Preferences.resolve({ agent: { approval: { mode: "DENY" } }, locked: { approval: { mode: "DELEGATE", agentId: "reviewer" } } }).approval.mode, "MANUAL");
   assert.equal(Preferences.resolve({ agent: { approval: { mode: "DELEGATE", agentId: "other" } }, locked: { approval: { mode: "DELEGATE", agentId: "reviewer" } } }).approval.mode, "MANUAL");
+});
+
+
+test("native chat mode and explicitly requested personalization require observed readback", () => {
+  assert.equal(check({ ...standard, chatType: "REGULAR" }).reason, "CHAT_TYPE_UNAVAILABLE");
+  assert.equal(check({ ...standard, chatType: "TEMPORARY" }, { chatType: "REGULAR" }).reason, "CHAT_TYPE_MISMATCH");
+  const expected = { ...standard, chatType: "TEMPORARY", temporaryPersonalization: "UNPERSONALIZED" };
+  assert.equal(check(expected, { chatType: "TEMPORARY" }).reason, "PERSONALIZATION_UNAVAILABLE");
+  assert.equal(check(expected, { chatType: "TEMPORARY", temporaryPersonalization: "PERSONALIZED" }).reason, "PERSONALIZATION_MISMATCH");
+  assert.deepEqual(check(expected, { chatType: "TEMPORARY", temporaryPersonalization: "UNPERSONALIZED" }).selected, expected);
+  assert.equal(check({ ...standard, chatType: "REGULAR", fallback: extra },
+    { ...extra, chatType: "TEMPORARY", preferredUnavailable: true }).reason, "CHAT_TYPE_MISMATCH");
 });

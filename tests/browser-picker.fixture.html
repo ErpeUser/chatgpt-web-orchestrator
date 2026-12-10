@@ -7,7 +7,9 @@
     <button type="button" data-testid="model-switcher-dropdown-button" aria-haspopup="menu" data-selected-model="other-chat"></button>
   </form>
 </main>
-<main data-app-shell-active-page="true">
+<main data-app-shell-active-page="true" data-rail-home-visit="fixture-visit-1">
+  <button type="button" id="temporary-toggle" data-testid="temporary-chat-button" aria-label="Temporary chat" aria-pressed="false">Temporary chat</button>
+  <button type="button" id="temporary-personal" aria-haspopup="menu" aria-controls="personal-menu" aria-expanded="false" aria-label="Personalized" hidden>Personalized</button>
   <form data-chatgpt-composer>
     <textarea id="prompt-textarea"></textarea>
     <button type="button" id="model-picker" data-composer-navigation-target="reasoning" aria-haspopup="menu" aria-controls="actual-menu" data-selected-model="provider-a" data-selected-reasoning-effort="medium">Any localized label</button>
@@ -22,6 +24,10 @@
     <button type="button" data-selected="false">Second</button>
     <button type="button" data-selected="true">Third</button>
   </div>
+</div>
+<div role="menu" id="personal-menu" hidden>
+  <button type="button" role="menuitemradio" aria-checked="true">Personalized</button>
+  <button type="button" role="menuitemradio" aria-checked="false">Unpersonalized</button>
 </div>
 <pre id="result" data-state="running"></pre>
 <script src="../orchestrator/preferences.js"></script>
@@ -48,6 +54,23 @@
     slider.setAttribute("aria-valuenow", next);
     picker.dataset.selectedReasoningEffort = ["medium", "high", "extra-high"][next];
   });
+
+  const temporary = document.getElementById("temporary-toggle");
+  const personal = document.getElementById("temporary-personal");
+  const personalMenu = document.getElementById("personal-menu");
+  temporary.addEventListener("click", () => {
+    temporary.setAttribute("aria-pressed", "true"); temporary.setAttribute("aria-label", "Exit temporary chat");
+    temporary.textContent = "Exit temporary chat"; personal.hidden = false;
+    picker.closest("main").dataset.railHomeVisit = "fixture-visit-2";
+  });
+  personal.addEventListener("click", () => { personalMenu.hidden = false; personal.setAttribute("aria-expanded", "true"); });
+  personalMenu.addEventListener("click", event => {
+    if (!event.target.matches('[role="menuitemradio"]')) return;
+    for (const row of personalMenu.children) row.setAttribute("aria-checked", String(row === event.target));
+    personal.textContent = event.target.textContent; personal.setAttribute("aria-label", event.target.textContent);
+    personalMenu.hidden = true; personal.setAttribute("aria-expanded", "false");
+  });
+  personalMenu.addEventListener("keydown", event => { if (event.key === "Escape") personalMenu.hidden = true; });
 
   (async () => {
     const adapter = globalThis.YOLOOrchestratorPicker;
@@ -106,6 +129,11 @@
     assert((await adapter.configure({ ...options, model: "advanced-model" })).model === "advanced-model", "waits for options loaded by the native menu expansion");
     expand.remove();
     advanced.remove();
+    assert((await adapter.configure({ ...options, chatType: "REGULAR" })).chatType === "REGULAR", "reads native regular mode");
+    assert((await adapter.configure({ ...options, chatType: "TEMPORARY", allowNew: true })).status === "TRANSITION", "mode click requires a new native observation");
+    const native = await adapter.configure({ ...options, chatType: "TEMPORARY", temporaryPersonalization: "UNPERSONALIZED", allowNew: true });
+    assert(native.chatType === "TEMPORARY" && native.temporaryPersonalization === "UNPERSONALIZED", "reads back explicitly selected native personalization");
+    assert(await reject(() => adapter.configure({ ...options, chatType: "REGULAR" }), "CHAT_TYPE_MISMATCH"), "an existing selected chat is never converted");
     const visit = picker.closest('main');
     const changed = () => { visit.dataset.railHomeVisit = "replacement"; };
     picker.addEventListener("click", changed, { once: true });

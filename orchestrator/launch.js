@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("config.js", "shared.js", "lifecycle.js", "preferences.js", "pipeline.js", "core.js", "store.js");
+importScripts("config.js", "shared.js", "lifecycle.js", "preferences.js", "browser-binding.js", "pipeline.js", "core.js", "store.js");
 
 const pickerKey = "orchestrator.pickerChecks";
 const pickerOperations = new Map();
@@ -52,7 +52,7 @@ async function checkPicker(tab, operation) {
       } catch (error) {
         if (error.message !== "PREFERRED_UNAVAILABLE" || !preferences.fallback) return { status: error.message };
         try {
-          const observed = await configure({ conversationUrl, ...preferences.fallback, guard });
+          const observed = await configure({ conversationUrl, ...preferences, ...preferences.fallback, guard });
           return { ...observed, preferredUnavailable: true, observedAt: Date.now() };
         } catch (fallbackError) {
           return { status: fallbackError.message };
@@ -114,4 +114,4 @@ chrome.action.onClicked.addListener(async (tab) => {
   catch { console.error("Orchestrator options could not open."); }
 });
 
-importScripts("browser-binding.js", "browser-runner.js", "browser-worker.js");
+importScripts("browser-runner.js", "browser-worker.js");

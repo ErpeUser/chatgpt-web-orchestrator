@@ -26,7 +26,7 @@ function harness(steps, options = {}, saved) {
   const send = step => {
     const { ticket } = reserve(step);
     action("begin", { ticket, observation: {
-      status: "READY", observedAt: now, bindingKey: ticket, model: "fixture-model", effort: "standard"
+      status: "READY", chatType: "REGULAR", observedAt: now, bindingKey: ticket, model: "fixture-model", effort: "standard"
     } });
     action("delivery", { ticket, outcome: "SENT", proof: "Visible original turn" });
     return ticket;
@@ -144,10 +144,10 @@ test("handoff bootstrap is reserved once, preference-checked, confirmed and char
   const replacement = { ...transfer, url: "https://chatgpt.com/c/fixture-bootstrap-replacement", bootstrapTicket: bootstrap.ticket };
   assert.throws(() => h.action("handoff", replacement), /Zustellung/);
   assert.throws(() => h.action("begin", { ticket: bootstrap.ticket, observation: {
-    status: "READY", observedAt: 1000, bindingKey: bootstrap.ticket, model: "wrong-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: bootstrap.ticket, model: "wrong-model", effort: "standard"
   } }), /MODEL_MISMATCH/);
   h.action("begin", { ticket: bootstrap.ticket, observation: {
-    status: "READY", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
   } });
   assert.throws(() => h.action("preferences", { preferences: { model: "changed-mid-send" } }), /Zustellungen/);
   h.action("delivery", { ticket: bootstrap.ticket, outcome: "SENT", proof: "Visible binding turn in replacement chat" });
@@ -170,7 +170,7 @@ test("an uncertain handoff bootstrap survives backup restore without resending o
     checkpoint: { step: "work", generation: 1, ticket: original, reference: "checkpoint-reference" } };
   const bootstrap = h.action("handoffReserve", transfer);
   h.action("begin", { ticket: bootstrap.ticket, observation: {
-    status: "READY", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
   } });
   const { backup } = h.action("export");
   const restored = Core.apply(undefined, { type: "pipeline/restore", confirmed: true, backup }).state;
@@ -181,7 +181,7 @@ test("an uncertain handoff bootstrap survives backup restore without resending o
   assert.equal(pending.existing, true);
   assert.equal(recovered.view().metrics.reserved, 2);
   assert.throws(() => recovered.action("begin", { ticket: pending.ticket, observation: {
-    status: "READY", observedAt: 1000, bindingKey: pending.ticket, model: "fixture-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: pending.ticket, model: "fixture-model", effort: "standard"
   } }), /Reservierung/);
   assert.throws(() => recovered.action("handoff", { ...transfer, bootstrapTicket: pending.ticket,
     url: "https://chatgpt.com/c/fixture-after-unknown" }), /Zustellung/);
@@ -201,7 +201,7 @@ test("a provably unsent source can roll over only through its confirmed bootstra
   assert.throws(() => h.action("handoff", replacement), /Checkpoint/);
   const bootstrap = h.action("handoffReserve", transfer);
   const observation = ticket => ({
-    status: "READY", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard"
   });
   assert.throws(() => h.action("begin", { ticket: original, observation: observation(original) }), /Reservierung/);
   h.action("begin", { ticket: bootstrap.ticket, observation: observation(bootstrap.ticket) });
@@ -230,7 +230,7 @@ test("late source completion waits for bootstrap reconciliation before advancing
       checkpoint: { step: "work", generation: 1, ticket: original, reference: "checkpoint-reference" } };
     const bootstrap = h.action("handoffReserve", transfer);
     h.action("begin", { ticket: bootstrap.ticket, observation: {
-      status: "READY", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
+      status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
     } });
     h.action("delivery", { ticket: bootstrap.ticket, outcome: "UNKNOWN" });
     h.finish(original, { text: "Late complete answer" });
@@ -311,7 +311,7 @@ test("handoff preparation rejects exhausted budgets and unconfirmed source sends
   const uncertain = harness([{ id: "work", agent: "producer", prompt: "Work" }]);
   const ticket = uncertain.reserve("work").ticket;
   uncertain.action("begin", { ticket, observation: {
-    status: "READY", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard"
   } });
   uncertain.action("control", { agent: "producer", status: "PAUSED" });
   assert.throws(() => prepare(uncertain, ticket), /Checkpoint/);
@@ -328,7 +328,7 @@ test("confirmed bootstrap backup requires its exact source and proof and remains
     checkpoint: { step: "work", generation: 1, ticket: source, reference: "checkpoint-reference" } };
   const bootstrap = h.action("handoffReserve", transfer);
   h.action("begin", { ticket: bootstrap.ticket, observation: {
-    status: "READY", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
   } });
   h.action("delivery", { ticket: bootstrap.ticket, outcome: "SENT", proof: "Confirmed neutral binding turn" });
   const { backup } = h.action("export");
@@ -392,7 +392,7 @@ test("a deferred edit survives bootstrap rollover and waits for checkpoint conti
     checkpoint: { step: "work", generation: 1, ticket: source, reference: "checkpoint-reference" } };
   const bootstrap = h.action("handoffReserve", transfer);
   const observation = ticket => ({
-    status: "READY", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard"
+    status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard"
   });
   h.action("begin", { ticket: bootstrap.ticket, observation: observation(bootstrap.ticket) });
   const changed = h.view().config;
@@ -432,7 +432,7 @@ test("manual control revokes bootstrap sending even when the paused agent status
       checkpoint: { step: "work", generation: 1, ticket: source, reference: "checkpoint-reference" } });
     h.action("control", control);
     assert.throws(() => h.action("begin", { ticket: bootstrap.ticket, observation: {
-      status: "READY", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
+      status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: bootstrap.ticket, model: "fixture-model", effort: "standard"
     } }), /Reservierung/);
     h.action("delivery", { ticket: bootstrap.ticket, outcome: "NOT_SENT", proof: "Paused before dispatch; no outgoing turn" });
     assert.equal(h.view().metrics.reserved, 2);
@@ -841,7 +841,7 @@ test("manual copy authority cannot survive a pause and resume of an armed draft"
   const Pipeline = require("../orchestrator/pipeline.js");
   const h = harness([{ id: "work", agent: "producer", prompt: "Draft" }]);
   const { ticket } = h.reserve("work");
-  h.action("begin", { ticket, observation: { status: "READY", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard" } });
+  h.action("begin", { ticket, observation: { status: "READY", chatType: "REGULAR", observedAt: 1000, bindingKey: ticket, model: "fixture-model", effort: "standard" } });
   const allowed = () => { const { state } = h.view(), pipeline = state.pipelines[0];
     return Pipeline.canCopy(state, pipeline, pipeline.plan.steps[0], pipeline.runs.work); };
   assert.equal(allowed(), true);

@@ -387,7 +387,8 @@
     if (working || refreshes || !entry || entry.copying || entry.copied || !data.has("confirmed")) return;
     const bindingKey = JSON.stringify([projectUrl, roleId, entry.generation, entry.reservation]);
     const observation = {
-      bindingKey, status: "READY", observedAt: Date.now(), model: data.get("model"), effort: data.get("effort"),
+      bindingKey, status: "READY", observedAt: Date.now(), model: data.get("model"), effort: data.get("effort"), chatType: data.get("chatType"),
+      ...(data.get("temporaryPersonalization") && { temporaryPersonalization: data.get("temporaryPersonalization") }),
       preferredUnavailable: data.has("fallback")
     };
     try {

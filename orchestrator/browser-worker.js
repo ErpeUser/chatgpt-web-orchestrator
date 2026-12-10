@@ -10,20 +10,31 @@
   const durable = url => /^https:\/\/chatgpt\.com\/(?:g\/g-p-[A-Za-z0-9_-]+\/)?c\/[A-Za-z0-9_-]+$/.test(canonical(url));
 
   const operations = new Map();
-  const allowed = (job, operation) => runner.authorize(job.ticket, job.url, operation, job.controlKey);
+  const allowed = (job, operation) => job.creationId ? runner.authorizeCreation(job.creationId, job.controlKey) :
+    runner.authorize(job.ticket, job.url, operation, job.controlKey);
+  const operationId = job => job.creationId ?? job.observationTicket ?? job.ticket;
   async function open(job, url, create) {
-    return create && await allowed(job, "OPEN") ? chrome.tabs.create({ url, active: false }) : null;
+    if (!create || !await allowed(job, "OPEN")) return null;
+    const tab = await chrome.tabs.create({ url, active: false });
+    if (job.creationId) await runner.creationProgress(job.creationId, { tabId: tab.id });
+    return tab;
   }
 
   async function tabFor(job, create = true) {
-    if (!durable(job.url) && !(job.kind === "HANDOFF" && Binding.accepts(job, job.url))) throw new Error("Ungültiger Zielchat.");
-    if (Number.isInteger(job.tabId)) {
+    if (!durable(job.url) && !(["HANDOFF", "CREATE"].includes(job.kind) || job.binding?.documentUrl) || !Binding.accepts(job, job.url)) {
+      throw Object.assign(new Error("INVALID_TARGET"), { code: "INVALID_TARGET" });
+    }
+    const pinned = job.tabId ?? (!job.binding?.url && job.binding?.tabId);
+    if (Number.isInteger(pinned)) {
       let tab;
-      try { tab = await chrome.tabs.get(job.tabId); }
+      try { tab = await chrome.tabs.get(pinned); }
       catch { /* A closed tab can be reopened without sending its prompt again. */ }
       if (tab && Binding.accepts(job, tab.url)) return tab;
-      if (tab && job.kind === "HANDOFF") throw new Error("Ersatzchat wurde in einen anderen Kontext navigiert.");
+      if (tab) throw Object.assign(new Error("BINDING_CHANGED"), { code: "BINDING_CHANGED" });
+      if (job.kind === "CREATE" || job.binding?.documentUrl && !job.binding?.url) return null;
     }
+    if (job.kind === "CREATE") return open(job, job.url, create);
+    if (job.binding?.documentUrl && !job.binding?.url) return null;
     if (job.kind === "HANDOFF") {
       if (job.observedUrl && durable(job.observedUrl) && Binding.accepts(job, job.observedUrl)) {
         const existing = (await chrome.tabs.query({ url: "https://chatgpt.com/*" })).find(tab => canonical(tab.url) === canonical(job.observedUrl));
@@ -43,6 +54,9 @@
     if (tab.status === "loading" || tab.discarded) return { status: "LOADING", tabId: tab.id };
     const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: scriptFiles });
     if (!frame?.documentId) throw new Error("Chat-Dokument konnte nicht gebunden werden.");
+    if (job.binding?.documentUrl && !job.binding.url && job.binding.documentId !== frame.documentId ||
+      job.kind === "CREATE" && job.documentId && job.documentId !== frame.documentId) return { status: "BINDING_CHANGED", tabId: tab.id, documentId: frame.documentId };
+    if (job.creationId) await runner.creationProgress(job.creationId, { documentId: frame.documentId });
     return { status: "READY", tabId: tab.id, documentId: frame.documentId };
   }
 
@@ -60,18 +74,19 @@
 
   const driver = {
     async prepare(job) {
-      const target = await install(job);
+      const target = await install(job, job.kind !== "OBSERVE");
       if (target.status !== "READY") return target;
+      if (job.kind === "OBSERVE") return { ...target, ...await invoke(target, "prepare", { ...job, ...target }) };
       if (!await allowed(job, "PREPARE")) return { status: "CONTROL_REVOKED" };
-      operations.set(job.ticket, { ...job, ...target, operation: "PREPARE" });
+      operations.set(operationId(job), { ...job, ...target, operation: "PREPARE" });
       try {
         const checked = await invoke(target, "prepare", { ...job, ...target, deadline: Date.now() + 8000 });
         return { ...checked, tabId: target.tabId, documentId: target.documentId };
-      } finally { operations.delete(job.ticket); }
+      } finally { operations.delete(operationId(job)); }
     },
     send: job => invoke(job, "send", job),
     async observe(job) {
-      const target = await install(job, await allowed(job, "OPEN"));
+      const target = await install(job, job.kind !== "OBSERVE" && await allowed(job, "OPEN"));
       if (target.status !== "READY") return { ...target, observedAt: Date.now() };
       // Rebind after reload, discard, browser restart or a worker restart.
       job.tabId = target.tabId;
@@ -81,9 +96,9 @@
     async reload(job) {
       const target = await install(job, false);
       if (target.status !== "READY" || !await allowed(job, "RELOAD")) return;
-      operations.set(job.ticket, { ...job, ...target, operation: "RELOAD" });
+      operations.set(operationId(job), { ...job, ...target, operation: "RELOAD" });
       try { await invoke(target, "reload", { ...job, ...target }); }
-      finally { operations.delete(job.ticket); }
+      finally { operations.delete(operationId(job)); }
     }
   };
   const runner = globalThis.YOLOStudioRunner.create({
@@ -121,17 +136,24 @@
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!message?.type?.startsWith("studio/") || message.type === "studio/pickerAuthorize") return;
     const request = async () => {
-      if (message.type === "studio/authorize" || message.type === "studio/changed") {
+      if (message.type === "studio/authorize" || message.type === "studio/changed" || message.type === "studio/creationProgress") {
         if (sender.id !== chrome.runtime.id || !sender.tab || !Binding.parse(sender.url)) return { allowed: false };
         const runtime = await runner.status();
         const operation = message.operation ?? "SEND";
-        const job = message.type === "studio/authorize" && ["PREPARE", "RELOAD"].includes(operation) ?
-          operations.get(message.ticket) : runtime.jobs[message.ticket];
+        const id = message.creationId ?? message.observationTicket ?? message.ticket;
+        const job = message.creationId || message.type === "studio/authorize" && ["PREPARE", "RELOAD"].includes(operation) ?
+          operations.get(id) : runtime.jobs[id];
         if (!job) return { allowed: false, stop: true };
         if (message.type === "studio/authorize" && (typeof message.controlKey !== "string" ||
           !["SEND", "PREPARE", "RELOAD"].includes(operation) || job.operation && job.operation !== operation)) return { allowed: false };
         if (job.tabId !== sender.tab.id || (job.documentId && sender.documentId !== job.documentId) || !Binding.accepts(job, sender.url)) return { allowed: false };
-        if (message.type === "studio/authorize") return { allowed: await runner.authorize(message.ticket, message.url, operation, message.controlKey) };
+        if (message.type === "studio/creationProgress") {
+          if (!job.creationId || !await allowed(job, "PREPARE")) return { allowed: false };
+          await runner.creationProgress(job.creationId, message.progress);
+          return { allowed: true };
+        }
+        if (message.type === "studio/authorize") return { allowed: job.creationId ?
+          await runner.authorizeCreation(job.creationId, message.controlKey) : await runner.authorize(message.ticket, message.url, operation, message.controlKey) };
         wake(); return { ok: true };
       }
       if (!fromStudio(sender)) throw new Error("Dieser Aufruf kommt nicht aus dem Studio.");

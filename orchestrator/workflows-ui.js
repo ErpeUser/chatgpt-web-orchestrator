@@ -514,12 +514,14 @@
     elements.url.value = candidate.conversationUrl;
     elements.model.value = candidate.model;
     elements.effort.value = candidate.effort;
+    elements.chatType.value = candidate.chatType ?? "";
+    elements.temporaryPersonalization.value = candidate.temporaryPersonalization ?? "";
     elements.preferredUnavailable.checked = candidate.preferredUnavailable;
     elements.confirmed.checked = false;
     renderPicker();
   });
   byId("begin").addEventListener("input", event => {
-    if (["url", "model", "effort", "preferredUnavailable"].includes(event.target.name)) {
+    if (["url", "model", "effort", "chatType", "temporaryPersonalization", "preferredUnavailable"].includes(event.target.name)) {
       importedCheck = null;
       renderPicker();
     }
@@ -532,7 +534,9 @@
     }
     const observation = importedCheck ?? {
       bindingKey: ticket, conversationUrl, observedAt: Date.now(), status: "READY",
-      model: data.get("model").trim(), effort: data.get("effort").trim(), preferredUnavailable: data.has("preferredUnavailable")
+      model: data.get("model").trim(), effort: data.get("effort").trim(), chatType: data.get("chatType"),
+      ...(data.get("temporaryPersonalization") && { temporaryPersonalization: data.get("temporaryPersonalization") }),
+      preferredUnavailable: data.has("preferredUnavailable")
     };
     if (importedCheck && (pickerChecks[ticket]?.observedAt !== importedCheck.observedAt || Date.now() - importedCheck.observedAt > 15000)) {
       return tell("Die im Chat erfasste Prüfung ist abgelaufen oder wurde ersetzt.");

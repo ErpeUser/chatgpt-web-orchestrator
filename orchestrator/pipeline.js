@@ -1,10 +1,10 @@
 ((root, factory) => {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./preferences.js"), require("../lifecycle.js"));
+    module.exports = factory(require("./preferences.js"), require("../lifecycle.js"), require("./browser-binding.js"));
   } else {
-    root.YOLOPipeline = factory(root.YOLOOrchestratorPreferences, root.YOLOLifecycle);
+    root.YOLOPipeline = factory(root.YOLOOrchestratorPreferences, root.YOLOLifecycle, root.YOLOStudioBinding);
   }
-})(globalThis, (Preferences, Lifecycle) => {
+})(globalThis, (Preferences, Lifecycle, Binding) => {
   "use strict";
 
   const rootGroup = "$workflow";
@@ -168,11 +168,12 @@
         ...(target.projectName != null && { projectName: at(path + ".target.projectName", () => info(target.projectName, 100), "INVALID_TARGET") }) };
       if (target.projectUrl != null) at(path + ".target.projectUrl", () => chatId("https://chatgpt.com/c/workflow-validation", target.projectUrl), "INVALID_TARGET");
     }
+    const nativeProjectUrl = target.projectUrl ?? projectUrl ?? (target.projectName ? binding?.projectUrl : undefined);
     const normalized = {};
     if (binding != null) {
       need(typeof binding === "object" && !Array.isArray(binding), "Ungültige technische Chatbindung.", "INVALID_BINDING", path + ".binding");
       if (Object.hasOwn(binding, "url") && binding.url != null) {
-        at(path + ".binding.url", () => chatId(binding.url, target.projectUrl ?? projectUrl), "INVALID_BINDING");
+        at(path + ".binding.url", () => chatId(binding.url, nativeProjectUrl), "INVALID_BINDING");
         normalized.url = binding.url;
       }
       if (Object.hasOwn(binding, "tabId") && binding.tabId != null) {
@@ -183,8 +184,26 @@
         if (Object.hasOwn(binding, key) && binding[key] != null) normalized[key] = at(path + ".binding." + key, () => info(binding[key], 256), "INVALID_BINDING");
       }
     }
+    for (const key of ["documentUrl", "projectUrl", "chatType"]) {
+      if (binding?.[key] == null) continue;
+      if (key === "chatType") need(["REGULAR", "TEMPORARY"].includes(binding[key]), "Unbekannter Chattyp.", "INVALID_BINDING", path + ".binding.chatType");
+      else {
+        const parsed = Binding.parse(binding[key]);
+        need(parsed && !parsed.chat && (key === "projectUrl" ? parsed.project && /\/project$/.test(parsed.canonical) :
+          parsed.project || parsed.canonical === "https://chatgpt.com"), "Ungültige native Zieladresse.", "INVALID_BINDING", path + ".binding." + key);
+      }
+      normalized[key] = binding[key];
+    }
+    if (normalized.projectUrl) need(Binding.parse(normalized.projectUrl)?.project === Binding.parse(nativeProjectUrl)?.project,
+      "Das gebundene Projekt stimmt nicht mit dem Ziel überein.", "INVALID_BINDING", path + ".binding.projectUrl");
+    if (target.projectName && (normalized.url || normalized.documentUrl)) need(normalized.projectUrl,
+      "Das angelegte Projekt braucht eine beobachtete Identität.", "INVALID_BINDING", path + ".binding.projectUrl");
+    if (normalized.documentUrl) need(Number.isSafeInteger(normalized.tabId) && normalized.documentId && normalized.visitId &&
+      Binding.parse(normalized.documentUrl)?.project === (Binding.parse(nativeProjectUrl)?.project ?? null),
+      "Die native Bindung braucht Tab, Dokument, Besuch und passendes Projekt.", "INVALID_BINDING", path + ".binding");
+    if (normalized.chatType === "TEMPORARY") need(!normalized.url, "Temporäre Chats haben keine dauerhafte URL.", "INVALID_BINDING", path + ".binding.url");
     return { target, ...(Object.keys(normalized).length && { binding: normalized }),
-      ...(normalized.url && { url: normalized.url, chatId: chatId(normalized.url, target.projectUrl ?? projectUrl) }) };
+      ...(normalized.url && { url: normalized.url, chatId: chatId(normalized.url, nativeProjectUrl) }) };
   }
 
   function edges(raw) {
@@ -407,6 +426,17 @@
     return JSON.stringify(["NEW", pipeline.plan.id, agent.id]);
   }
 
+  function sendIdentity(pipeline, agent) {
+    return agent?.chatId ?? (agent?.target.kind === "NEW" && agent.binding?.documentUrl ?
+      physicalKey(pipeline, { ...agent, chatId: undefined }) : undefined);
+  }
+
+  function matchesSendIdentity(pipeline, agent, identity) {
+    // Keep an already-issued document ticket after its matching native receipt adds the durable URL.
+    return identity === sendIdentity(pipeline, agent) || Boolean(agent?.target.kind === "NEW" && agent.binding?.documentUrl &&
+      identity === physicalKey(pipeline, { ...agent, chatId: undefined }));
+  }
+
   function physicalResources(pipeline, agent) {
     const keys = [physicalKey(pipeline, agent)];
     // Keep the observed document claimed when a new chat receives its durable URL.
@@ -418,11 +448,21 @@
     return [...(step.action === "SEND" ? physicalResources(pipeline, lookup(pipeline.plan.agents, step.agent)) : []), ...step.resources];
   }
 
+  function creationResources(pipeline, agentId, creation = value(pipeline.agents, agentId).creation) {
+    const step = lookup(pipeline.plan.steps, creation.step);
+    return [JSON.stringify(["NEW", pipeline.plan.id, agentId]),
+      ...(nativeIdentity(creation).some(part => part != null) ? [JSON.stringify(["DOCUMENT", ...nativeIdentity(creation)])] : []),
+      ...(step?.resources ?? [])];
+  }
+
   function claims(pipelines) {
     return pipelines.flatMap(pipeline => [
       ...liveRuns(pipeline).map(step => ({
         ticket: current(pipeline, step.id).ticket ?? current(pipeline, step.id).observationTicket, resources: resources(pipeline, step)
       })),
+      ...Object.entries(pipeline.agents).flatMap(([agentId, agent]) => agent.creation ? [{
+        ticket: agent.creation.id, resources: creationResources(pipeline, agentId)
+      }] : []),
       ...Object.entries(pipeline.agents).flatMap(([agentId, agent]) => pendingBootstrap(agent) ? [{
         ticket: agent.bootstrap.ticket,
         resources: agent.bootstrap.destination ? physicalResources(pipeline, { id: agentId, ...agent.bootstrap.destination }) :
@@ -442,7 +482,7 @@
 
   function destinationBinding(pipeline, agentId, raw, chatId, completed = false) {
     const source = lookup(pipeline.plan.agents, agentId);
-    const projectUrl = source?.target.projectUrl ?? pipeline.plan.projectUrl;
+    const projectUrl = source?.binding?.projectUrl ?? source?.target.projectUrl ?? pipeline.plan.projectUrl;
     const url = raw?.conversationUrl;
     const durable = typeof url === "string" && url.includes("/c/");
     if (url != null && !durable) need(projectUrl ? [projectUrl, projectUrl.replace(/\/project$/, "")].includes(url) :
@@ -484,7 +524,9 @@
   }
 
   function capacityReason(pipeline, step, inProgress = liveRuns(pipeline)) {
-    const capacity = inProgress.filter(other => !["BLOCKED", "APPROVAL"].includes(current(pipeline, other.id).status));
+    const preparing = Object.values(pipeline.agents).flatMap(agent => agent.creation && agent.creation.step !== step.id ?
+      [lookup(pipeline.plan.steps, agent.creation.step)].filter(Boolean) : []);
+    const capacity = [...inProgress.filter(other => !["BLOCKED", "APPROVAL"].includes(current(pipeline, other.id).status)), ...preparing];
     if (!belowLimit(capacity.length, pipeline.plan.concurrency)) return "Projektparallelität ausgeschöpft.";
     if (ancestry(pipeline.plan, step.group).some(group => !belowLimit(
       capacity.filter(other => ancestry(pipeline.plan, other.group).includes(group)).length,
@@ -547,7 +589,7 @@
     const agent = value(pipeline.agents, step.agent);
     return pendingBootstrap(agent) && agent.bootstrap.step === step.id;
   };
-  const hasSendBinding = (pipeline, step) => step?.action === "SEND" && Boolean(lookup(pipeline.plan.agents, step.agent)?.chatId);
+  const hasSendBinding = (pipeline, step) => step?.action === "SEND" && Boolean(sendIdentity(pipeline, lookup(pipeline.plan.agents, step.agent)));
   const inScope = (pipeline, step) => Boolean(step) && (pipeline.execution?.stepIds == null || pipeline.execution.stepIds.includes(step.id));
   const controlsAllow = (state, pipeline, step) => !state.automation?.stopped && inScope(pipeline, step) &&
     pipeline.status === "READY" && !groupPaused(pipeline, step) && !value(pipeline.stepControls ?? {}, step.id);
@@ -560,10 +602,12 @@
     if (!step || !lookup(pipeline.plan.steps, step.id)) return null;
     const agent = value(pipeline.agents, step.agent);
     const binding = lookup(pipeline.plan.agents, step.agent);
+    const nativeBinding = binding.target.kind === "NEW" && binding.binding?.documentUrl ?
+      Object.fromEntries(Object.entries(binding.binding).filter(([key]) => key !== "url")) : binding.binding;
     return JSON.stringify([pipeline.plan.id, step.id, state.automation?.version ?? 0, pipeline.controlVersion ?? 0,
       ancestry(pipeline.plan, step.group).map(group => [group, value(pipeline.groupControlVersions ?? {}, group) ?? 0]),
       value(pipeline.stepControlVersions ?? {}, step.id) ?? 0, agent.generation, agent.controlVersion ?? 0,
-      pipeline.revision, scope(pipeline, step).key, binding.target, binding.binding, expected(state, pipeline, step)]);
+      pipeline.revision, scope(pipeline, step).key, binding.target, nativeBinding, expected(state, pipeline, step)]);
   }
 
   function canHandoff(state, pipeline, step) {
@@ -830,8 +874,6 @@
       let reason = "";
       if (pendingFor(pipeline, step)) reason = "Wartet auf eine bestätigte Planänderung.";
       else if (pendingBootstrap(agent)) reason = "Wartet auf die Klärung des vorbereiteten Chatwechsels.";
-      else if (step.action === "SEND" ? !hasSendBinding(pipeline, step) :
-        JSON.parse(row.physicalKey)[0] === "NEW") reason = "Die Chatbindung steht noch aus.";
       else if (!mayAct(state, pipeline, step)) reason = "Pausiert oder gestoppt.";
       else if (dependency === "WAITING") reason = "Wartet auf vorherige Ergebnisse.";
       else if (row.missingEvents.length) reason = "Wartet auf bestätigtes Ereignis.";
@@ -842,11 +884,14 @@
       else if (run.retryAt > now) reason = "Wartet auf das Ende der Wiederholungsfrist.";
       else if (step.action === "SEND" && inProgress.some(other => other.action === "SEND" && other.agent === step.agent)) reason = "Ein früherer Vorgang im Chat ist offen.";
       else if (capacity) reason = capacity;
-      else if (!resourcesAvailable(state, resources(pipeline, step), run.ticket)) reason = "Der Chat oder eine benötigte Ressource ist bereits reserviert.";
+      else if (!resourcesAvailable(state, resources(pipeline, step), agent.creation?.step === step.id ? agent.creation.id : run.ticket)) reason = "Der Chat oder eine benötigte Ressource ist bereits reserviert.";
       else if (suspended(run) && (!reservationRevision(pipeline, step, run) || !currentInputs(state, pipeline, step, run)))
         reason = "Die pausierte Reservierung ist veraltet.";
       else reason = promptInputs(state, pipeline, step).reason ?? "";
-      return { ...row, reason, status: reason ? "WAITING" : "READY" };
+      const unbound = step.action === "SEND" ? !hasSendBinding(pipeline, step) : JSON.parse(row.physicalKey)[0] === "NEW";
+      const creationReady = !reason && unbound && step.action === "SEND" && lookup(pipeline.plan.agents, step.agent).target.kind === "NEW";
+      if (!reason && unbound) reason = "Die Chatbindung steht noch aus.";
+      return { ...row, reason, ...(creationReady && { creationReady: true, reasonCode: "CHAT_CREATION_PENDING" }), status: reason ? "WAITING" : "READY" };
     });
     const metrics = {
       reserved: Object.values(pipeline.agents).reduce((total, agent) => total + agent.used, 0),
@@ -868,6 +913,7 @@
       pending: pipeline.pending && { active: pipeline.pending.active, issue: pipeline.pending.issue,
         issueCode: pipeline.pending.issueCode, issuePath: pipeline.pending.issuePath },
       ready: steps.filter(step => step.status === "READY" && step.action === "SEND").map(step => step.id).sort((a, b) => priorities.get(b) - priorities.get(a)),
+      creationReady: steps.filter(step => step.creationReady).map(step => step.id),
       observeReady: steps.filter(step => step.status === "READY" && step.action === "OBSERVE").map(step => step.id)
     };
   }
@@ -928,7 +974,7 @@
       return { ticket: before.ticket, draft: formatDraft(state, pipeline, step, before, inputs, reservationRevision(pipeline, step, before)) };
     }
     consume(pipeline, step.agent);
-    const ticket = JSON.stringify([pipeline.plan.id, pipeline.revision, stepId, agent.generation, binding.chatId, pipeline.sequence]);
+    const ticket = JSON.stringify([pipeline.plan.id, pipeline.revision, stepId, agent.generation, sendIdentity(pipeline, binding), pipeline.sequence]);
     const run = {
       status: "RESERVED", ticket, attempts: before.attempts + 1, generation: agent.generation,
       reservedAt: now, scope: scope(pipeline, step).key, reservedAgent: step.agent, proposalControlKey: controlKey(state, pipeline, step),
@@ -973,10 +1019,12 @@
     const cursor = saved?.binding === physical && saved.generation === agent.generation ? saved : null;
     const existing = action.observation.status === "ANSWERED" && step.observeWhen === "NEXT_COMPLETED";
     if (existing) need(positive(action.observation.replySequence) && info(action.observation.replyId, 256), "Eine stabile Antwortsequenz ist erforderlich.");
+    need(Number.isSafeInteger(action.observation.observedAt) && action.observation.observedAt <= now &&
+      now - action.observation.observedAt <= 15000, "Die native Antwortbeobachtung ist veraltet.", "OBSERVATION_STALE", "observation");
     pipeline.observationSequence = (pipeline.observationSequence ?? 0) + 1;
     const observationTicket = JSON.stringify([pipeline.plan.id, pipeline.revision, step.id, agent.generation, physical,
       pipeline.observationSequence, "OBSERVE"]);
-    const run = { status: "OBSERVING", attempts: 0, generation: agent.generation, observationTicket, reservedAt: now,
+    const run = { status: "OBSERVING", attempts: 0, generation: agent.generation, observationTicket, reservedAt: action.observation.observedAt,
       scope: scope(pipeline, step).key, baselineReplySequence: Math.max(cursor?.replySequence ?? 0, existing ? action.observation.replySequence : 0),
       ...((existing || cursor) && { baselineReplyId: existing ? action.observation.replyId : cursor.replyId }) };
     put(pipeline.runs, step.id, run);
@@ -993,7 +1041,7 @@
       "Ausführung " + step.id + " · Plan " + revision + " · Chat-Generation " + run.generation +
         " · Durchlauf " + iterationRound(pipeline, step) + "."
     ].filter(Boolean).join("\n\n");
-    return { text, expected: expected(state, pipeline, step), url: lookup(pipeline.plan.agents, step.agent).url, revision, proposalControlKey: run.proposalControlKey };
+    return { text, expected: expected(state, pipeline, step), url: lookup(pipeline.plan.agents, step.agent).url ?? lookup(pipeline.plan.agents, step.agent).binding?.documentUrl, revision, proposalControlKey: run.proposalControlKey };
   }
 
   function reservationRevision(pipeline, step, run) {
@@ -1003,7 +1051,7 @@
     const binding = lookup(pipeline.plan.agents, step.agent);
     return Array.isArray(tuple) && tuple.length === 6 && tuple[0] === pipeline.plan.id &&
       positive(tuple[1]) && tuple[1] <= pipeline.revision && tuple[2] === step.id &&
-      tuple[3] === run.generation && run.generation === agent?.generation && tuple[4] === binding?.chatId &&
+      tuple[3] === run.generation && run.generation === agent?.generation && matchesSendIdentity(pipeline, binding, tuple[4]) &&
       positive(tuple[5]) && tuple[5] <= pipeline.sequence && (run.reservedAgent == null || run.reservedAgent === step.agent) &&
       (run.scope == null ? !scope(pipeline, step).scoped : run.scope === scope(pipeline, step).key) ? tuple[1] : null;
   }
@@ -1677,8 +1725,29 @@
       need(positive(agent.generation) && Number.isSafeInteger(agent.used) && agent.used >= 0 &&
         (agent.controlVersion == null || (Number.isSafeInteger(agent.controlVersion) && agent.controlVersion >= 0)),
       "Ungültiger Agentenstand in der Sicherung.");
+      let creation;
+      if (agent.creation != null) {
+        const raw = agent.creation, step = lookup(plan.steps, raw.step), target = lookup(plan.agents, key);
+        need(step?.action === "SEND" && step.agent === key && target?.target.kind === "NEW" && !target.binding &&
+          raw.generation === agent.generation && ["DISPATCHED", "WAITING", "BLOCKED"].includes(raw.phase),
+          "Ungültiger gespeicherter Anlageauftrag.", "INVALID_CREATION", "creation");
+        creation = { id: info(raw.id, 128), step: step.id, generation: raw.generation, phase: raw.phase,
+          controlKey: info(raw.controlKey, 65536), createdAt: milliseconds(raw.createdAt) };
+        if (raw.tabId != null) creation.tabId = milliseconds(raw.tabId);
+        for (const field of ["documentId", "visitId", "reasonCode"]) if (raw[field] != null) creation[field] = info(raw[field], 256);
+        if (raw.projectUrl != null) {
+          need(Binding.parse(raw.projectUrl)?.project && /\/project$/.test(Binding.parse(raw.projectUrl).canonical),
+            "Ungültiges Anlageprojekt.", "INVALID_CREATION", "creation.projectUrl");
+          creation.projectUrl = raw.projectUrl;
+        }
+        if (raw.modeSubmitted != null) {
+          need(["REGULAR", "TEMPORARY"].includes(raw.modeSubmitted), "Ungültiger gespeicherter Moduswechsel.", "INVALID_CREATION", "modeSubmitted");
+          creation.modeSubmitted = raw.modeSubmitted;
+        }
+        for (const field of ["projectSubmitted", "chatOpened"]) if (raw[field] === true) creation[field] = true;
+      }
       return [id(key), { generation: agent.generation, used: agent.used, status: agent.status === "STOPPED" ? "STOPPED" : "PAUSED",
-        ...(agent.controlVersion != null && { controlVersion: agent.controlVersion }) }];
+        ...(creation && { creation }), ...(agent.controlVersion != null && { controlVersion: agent.controlVersion }) }];
     }));
     need(plan.agents.every(agent => Number.isSafeInteger(value(restored.agents, agent.id)?.used) && withinLimit(value(restored.agents, agent.id).used, agent.budget)),
       "In der Sicherung fehlt ein gültiger Agentenstand.");
@@ -1724,19 +1793,19 @@
         // Legacy receipts conservatively retain every observed attempt.
         const count = restored.consumption ? 1 : run.attempts;
         if (active.has(run.status)) {
-          need(value(restored.agents, step.agent)?.generation === run.generation && lookup(plan.agents, step.agent)?.chatId === tuple[4],
+          need(value(restored.agents, step.agent)?.generation === run.generation && matchesSendIdentity(restored, lookup(plan.agents, step.agent), tuple[4]),
             "Die Sicherung enthält eine Zustellung mit veralteter Chatbindung.");
         }
         if (run.reservedAgent != null) {
           const agent = id(run.reservedAgent);
           need(value(restored.agents, agent) &&
             (!(active.has(run.status) || tuple[1] === restored.revision) ||
-              (agent === step?.agent && lookup(plan.agents, agent)?.chatId === tuple[4])),
+              (agent === step?.agent && matchesSendIdentity(restored, lookup(plan.agents, agent), tuple[4]))),
             "Ungültige Chatbindung in der Sicherung.");
           frozen.reservedAgent = agent;
           reservedByAgent.set(agent, (reservedByAgent.get(agent) ?? 0) + count);
         } else if (active.has(run.status) || tuple[1] === restored.revision) {
-          need(step && lookup(plan.agents, step.agent)?.chatId === tuple[4], "Ungültige Chatbindung in der Sicherung.");
+          need(step && matchesSendIdentity(restored, lookup(plan.agents, step.agent), tuple[4]), "Ungültige Chatbindung in der Sicherung.");
           reservedByAgent.set(step.agent, (reservedByAgent.get(step.agent) ?? 0) + count);
         }
         frozen.ticket = run.ticket;
@@ -1857,7 +1926,87 @@
     if (["reserve", "reserveBatch", "observe", "preview", "update", "rollback"].includes(type)) {
       need(action.revision === pipeline.revision, "Die Ablaufversion ist veraltet.", "STALE_REVISION", "revision");
     }
+    if (type === "createTarget" || type === "targetProgress" || type === "bind") {
+      const step = lookup(pipeline.plan.steps, action.step);
+      const agent = step && value(pipeline.agents, step.agent);
+      const target = step && lookup(pipeline.plan.agents, step.agent);
+      need(step?.action === "SEND" && target.target.kind === "NEW", "Dieses Ziel wird nicht neu angelegt.", "INVALID_TARGET", "target");
+      if (type === "targetProgress") {
+        need(agent.creation?.id === action.creationId, "Der Anlageauftrag ist veraltet.", "CREATION_STALE", "creationId");
+        const next = action.progress ?? {};
+        need(resourcesAvailable(state, creationResources(pipeline, step.agent, { ...agent.creation, ...next }), action.creationId),
+          "Das beobachtete Anlagedokument ist bereits reserviert.", "TARGET_BUSY", "binding");
+        for (const key of ["tabId", "documentId", "visitId", "projectUrl"]) {
+          if (next[key] == null) continue;
+          need(agent.creation[key] == null || agent.creation[key] === next[key], "Die Anlageidentität hat sich geändert.", "BINDING_CHANGED", key);
+          agent.creation[key] = key === "tabId" ? milliseconds(next[key]) : info(next[key], key === "projectUrl" ? 512 : 256);
+        }
+        if (next.modeSubmitted != null) {
+          need(["REGULAR", "TEMPORARY"].includes(next.modeSubmitted) &&
+            (agent.creation.modeSubmitted == null || agent.creation.modeSubmitted === next.modeSubmitted),
+            "Der angeforderte Moduswechsel ist nicht zugeordnet.", "INVALID_CREATION", "modeSubmitted");
+          agent.creation.modeSubmitted = next.modeSubmitted;
+        }
+        if (next.projectSubmitted === true) agent.creation.projectSubmitted = true;
+        if (next.chatOpened === true) agent.creation.chatOpened = true;
+        if (next.phase != null) {
+          need(["WAITING", "BLOCKED"].includes(next.phase), "Ungültige Anlagephase.", "INVALID_CREATION", "phase");
+          agent.creation.phase = next.phase;
+        }
+        if (next.reasonCode != null) agent.creation.reasonCode = info(next.reasonCode, 128);
+        return { state, creation: agent.creation };
+      }
+      need(action.controlKey === controlKey(state, pipeline, step) && mayAct(state, pipeline, step),
+        "Die Ausführungssteuerung wurde inzwischen geändert.", "CONTROL_REVOKED", "control");
+      need(action.generation === agent.generation, "Die Chat-Generation ist veraltet.", "BINDING_CHANGED", "generation");
+      need(inspect(state, pipeline, now).creationReady.includes(step.id) &&
+        (expected(state, pipeline, step).execution !== "MANUAL" || pipeline.execution?.stepIds?.includes(step.id)),
+        "Das neue Ziel ist noch nicht ausführbar.", "TARGET_NOT_READY", "step");
+      if (type === "createTarget") {
+        const previous = agent.creation;
+        need(previous || !claims(state.pipelines).some(claim => claim.ticket === action.creationId),
+          "Der Anlageauftrag ist bereits vergeben.", "CREATION_PENDING", "creationId");
+        need(!previous || previous.id === action.creationId && previous.step === step.id &&
+          (previous.phase === "WAITING" || previous.phase === "BLOCKED" && previous.controlKey !== action.controlKey) && Number.isSafeInteger(previous.tabId),
+          "Die native Anlage ist noch ungeklärt.", "CREATION_PENDING", "creationId");
+        agent.creation = { ...previous, id: info(action.creationId, 128), step: step.id, generation: agent.generation,
+          controlKey: action.controlKey, phase: "DISPATCHED", createdAt: previous?.createdAt ?? now };
+        return { state, creation: agent.creation };
+      }
+      const creation = agent.creation, observed = action.observation;
+      need(creation?.id === action.creationId && creation.step === step.id && creation.controlKey === action.controlKey,
+        "Die native Anlage ist nicht zugeordnet.", "CREATION_STALE", "creationId");
+      need(observed?.status === "READY" && observed.empty === true && Number.isSafeInteger(observed.observedAt) &&
+        observed.observedAt <= now && now - observed.observedAt <= 15000,
+        "Ein leeres natives Ziel muss frisch beobachtet werden.", "BINDING_UNVERIFIED", "observation");
+      const settings = expected(state, pipeline, step);
+      need(observed.chatType === settings.chatType, "Der native Chattyp stimmt nicht überein.", "CHAT_TYPE_MISMATCH", "chatType");
+      const verified = Preferences.verify(settings, observed);
+      need(verified.ok, "Native Einstellungen sind nicht bestätigt.", verified.reason, "observation");
+      const projectUrl = target.target.projectUrl ?? pipeline.plan.projectUrl;
+      const project = Binding.parse(observed.projectUrl)?.project;
+      if (target.target.projectName) need(creation.projectSubmitted === true && creation.projectUrl === observed.projectUrl,
+        "Die Projektanlage ist nicht nativ bestätigt.", "PROJECT_IDENTITY_UNVERIFIED", "projectUrl");
+      need(projectUrl ? project === Binding.parse(projectUrl)?.project : target.target.projectName ?
+        project && observed.projectName === target.target.projectName : !project, "Das native Projekt stimmt nicht überein.", "PROJECT_MISMATCH", "projectUrl");
+      need(Binding.parse(observed.conversationUrl)?.project === (project || null) && !Binding.durable(observed.conversationUrl),
+        "Das native Ziel ist kein neuer Chat im gewählten Projekt.", "PROJECT_MISMATCH", "conversationUrl");
+      for (const key of ["tabId", "documentId", "visitId"]) need(creation[key] == null || creation[key] === observed[key],
+        "Die beobachtete Anlageidentität ist veraltet.", "BINDING_CHANGED", key);
+      const normalized = targetBinding({ target: target.target, binding: { tabId: observed.tabId, documentId: observed.documentId,
+        visitId: observed.visitId, documentUrl: observed.conversationUrl, chatType: observed.chatType,
+        ...(project && { projectUrl: observed.projectUrl }) } }, projectUrl, chatId, null, "binding");
+      need(resourcesAvailable(state, physicalResources(pipeline, { ...target, ...normalized }), creation.id),
+        "Das beobachtete Ziel ist bereits reserviert.", "TARGET_BUSY", "binding");
+      Object.assign(target, normalized);
+      agent.generation += 1;
+      delete agent.creation;
+      transition(state, pipeline, now);
+      return { state, binding: target.binding, generation: agent.generation };
+    }
     if (type === "observe") {
+      need(action.controlKey == null || action.controlKey === controlKey(state, pipeline, lookup(pipeline.plan.steps, action.step)),
+        "Die Beobachtungssteuerung wurde geändert.", "CONTROL_REVOKED", "control");
       const result = startObservation(state, pipeline, action, now);
       transition(state, pipeline, now);
       return { state, ...result };
@@ -1865,6 +2014,8 @@
     if (type === "observed") {
       const step = pipeline.plan.steps.find(entry => action.observationTicket && current(pipeline, entry.id).observationTicket === action.observationTicket);
       need(step?.action === "OBSERVE", "Die Antwortbeobachtung ist veraltet.");
+      need(action.controlKey == null || action.controlKey === controlKey(state, pipeline, step),
+        "Die Beobachtungssteuerung wurde geändert.", "CONTROL_REVOKED", "control");
       const accepted = observeReply(state, pipeline, step, current(pipeline, step.id), action.observation, action.output, now);
       transition(state, pipeline, now);
       return { state, accepted };
@@ -2024,14 +2175,18 @@
       need(currentInputs(state, pipeline, step, run), "Die bestätigte Prompt-Quelle hat sich geändert. Kläre zuerst diesen Entwurf.");
       need(run.observedAt == null || action.observation?.observedAt > run.observedAt,
         "Die Sichtprüfung ist älter als die letzte technische Beobachtung.");
-      if (action.observation?.conversationUrl) {
-        need(chatId(action.observation.conversationUrl, lookup(pipeline.plan.agents, step.agent).target.projectUrl ?? pipeline.plan.projectUrl) === lookup(pipeline.plan.agents, step.agent).chatId,
+      const target = lookup(pipeline.plan.agents, step.agent);
+      if (target.binding?.documentUrl && !target.url) {
+        need(Binding.matches(target.binding, action.observation) && action.observation?.conversationUrl === target.binding.documentUrl,
+          "Das vorbereitete Dokument wurde gewechselt.", "BINDING_CHANGED", "observation");
+      } else if (action.observation?.conversationUrl) {
+        need(chatId(action.observation.conversationUrl, target.binding?.projectUrl ?? target.target.projectUrl ?? pipeline.plan.projectUrl) === target.chatId,
           "Die beobachtete Chatadresse gehört nicht zur Zustellreservierung.");
       }
       const check = Preferences.checkDelivery({
         expected: expected(state, pipeline, step), bindingKey: run.ticket, armedAt: run.reservedAt, observation: action.observation, now
       });
-      need(check.ok, "Modell- und Thinking-Prüfung: " + check.reason);
+      need(check.ok, "Native Einstellungsprüfung: " + check.reason, check.reason, "observation");
       run.status = "SUBMITTING";
       run.sendControlKey = controlKey(state, pipeline, step);
       run.startedAt = now;
@@ -2048,6 +2203,16 @@
       else {
         run.delivery = info(action.proof, 512);
         if (outcome === "SENT") {
+          const target = lookup(pipeline.plan.agents, step.agent);
+          if (target.binding?.documentUrl && !target.url && target.binding.chatType === "REGULAR") {
+            need(Binding.matches(target.binding, action) && Binding.durable(action.conversationUrl),
+              "Die neue Chatadresse braucht die ursprüngliche native Zustellidentität.", "BINDING_CHANGED", "delivery");
+            const identity = chatId(action.conversationUrl, target.binding.projectUrl);
+            need(resourcesAvailable(state, [JSON.stringify(["CHAT", identity])], run.ticket), "Der Zielchat ist bereits reserviert.", "TARGET_BUSY", "delivery");
+            target.binding.url = action.conversationUrl;
+            target.url = action.conversationUrl;
+            target.chatId = identity;
+          }
           consumption(pipeline).confirmed += 1;
           run.status = "WORKING";
           run.sentAt = now;
@@ -2129,7 +2294,7 @@
     }
     need(hasBudget(pipeline, binding.id), "Das Agentenbudget erlaubt keine weitere Chatwechsel-Zustellung.");
     consume(pipeline, binding.id);
-    const ticket = JSON.stringify([pipeline.plan.id, pipeline.revision, step.id, agent.generation, binding.chatId, pipeline.sequence]);
+    const ticket = JSON.stringify([pipeline.plan.id, pipeline.revision, step.id, agent.generation, sendIdentity(pipeline, binding), pipeline.sequence]);
     agent.bootstrap = {
       ticket, status: "RESERVED", attempts: 1, generation: agent.generation, step: step.id,
       reservedAgent: binding.id, reservedAt: now, scope: scope(pipeline, step).key, controlVersion: agent.controlVersion ?? 0,
@@ -2153,7 +2318,7 @@
         "Diese Chatwechsel-Reservierung ist nicht zur Zustellung freigegeben.");
       const check = Preferences.checkDelivery({ expected: expected(state, pipeline, step), bindingKey: bootstrap.ticket,
         armedAt: bootstrap.reservedAt, observation: action.observation, now });
-      need(check.ok, "Modell- und Thinking-Prüfung: " + check.reason);
+      need(check.ok, "Native Einstellungsprüfung: " + check.reason, check.reason, "observation");
       const destination = claimDestination(state, pipeline, agentId, action.observation, chatId);
       if (destination) bootstrap.destination = destination;
       bootstrap.status = "SUBMITTING";
@@ -2197,14 +2362,14 @@
         bootstrap.step === step.id && bootstrap.checkpoint === reference,
       "Der Chatwechsel braucht die bestätigte Zustellung seiner eigenen Vorbereitung.");
     }
-    const next = chatId(action.url, binding.target.projectUrl ?? pipeline.plan.projectUrl);
+    const next = chatId(action.url, binding.binding?.projectUrl ?? binding.target.projectUrl ?? pipeline.plan.projectUrl);
     need(next !== binding.chatId, "Der Ersatzchat braucht eine neue stabile Adresse.");
     const destination = action.bootstrapTicket ? claimDestination(state, pipeline, action.agent, { ...action, conversationUrl: action.url }, chatId) : undefined;
     if (destination) bootstrap.destination = destination;
     need(!destination?.chatId || destination.chatId === next, "Das bestätigte Chatwechsel-Ziel ist veraltet.");
     need(resourcesAvailable(state, [JSON.stringify(["CHAT", next])], action.bootstrapTicket), "Der Ersatzchat ist bereits reserviert.");
     const replacement = { ...binding, target: binding.target.kind === "EXISTING" ? { kind: "EXISTING", url: action.url } : binding.target,
-      binding: { ...destination?.binding, url: action.url }, url: action.url, chatId: next };
+      binding: { ...destination?.binding, ...(binding.binding?.projectUrl && { projectUrl: binding.binding.projectUrl }), url: action.url }, url: action.url, chatId: next };
     const updated = { ...pipeline.plan, agents: pipeline.plan.agents.map(entry => entry === binding ? replacement : entry) };
     routeAvailable(state, updated, pipeline);
     pipeline.retired.push(binding.chatId);
