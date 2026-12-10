@@ -340,9 +340,7 @@
     }
     if (action.type === "pauseAll") {
       for (const project of state.projects) project.roles.forEach(pause);
-      for (const pipeline of state.pipelines ?? []) {
-        if (pipeline.status !== "STOPPED") pipeline.status = "PAUSED";
-      }
+      Pipeline.pauseAll(state);
       return { state };
     }
     const { project, role } = targetRole(state, action);

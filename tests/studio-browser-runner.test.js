@@ -25,7 +25,7 @@ function fixture(steps, options = {}) {
     Object.assign(saved, structuredClone(value));
   } };
   const sent = [], checked = [], reloaded = [], observations = new Map();
-  let failure, preparation;
+  let failure, preparation, sendCheck;
   const driver = {
     prepare: async job => {
       checked.push(structuredClone(job));
@@ -33,7 +33,7 @@ function fixture(steps, options = {}) {
       return { status: "READY", model: job.expected.model || "fixture-model", effort: job.expected.effort || "high",
         observedAt: now(), conversationUrl: job.url, tabId: job.url.charCodeAt(job.url.length - 1), documentId: "fixture" };
     },
-    send: async job => { sent.push(structuredClone(job)); if (failure) throw new Error(failure); return { outcome: "SENT", proof: "Visible matching user turn", ...(job.kind === "HANDOFF" && { url: "https://chatgpt.com/c/replacement" }) }; },
+    send: async job => { if (sendCheck) await sendCheck(job); sent.push(structuredClone(job)); if (failure) throw new Error(failure); return { outcome: "SENT", proof: "Visible matching user turn", ...(job.kind === "HANDOFF" && { url: "https://chatgpt.com/c/replacement" }) }; },
     observe: async job => {
       const observed = observations.get(job.ticket);
       return typeof observed === "function" ? observed(job) : observed ?? (job.kind === "HANDOFF" ?
@@ -49,7 +49,7 @@ function fixture(steps, options = {}) {
   };
   return { runner: create(), create, sent, checked, reloaded, reply, store, saved, now,
     state: () => structuredClone(state), observations,
-    fail: value => { failure = value; }, prepare: value => { preparation = value; } };
+    onSend: value => { sendCheck = value; }, fail: value => { failure = value; }, prepare: value => { preparation = value; } };
 }
 
 test("browser runner sends parallel work once and starts a result-fed join only after its chosen inputs", async () => {
@@ -330,4 +330,92 @@ test("recovery observes the second reload result before escalating to another co
   h.reply(original); await h.runner.tick();
   assert.equal(h.state().pipelines[0].runs.task.status, "SUCCESS");
   assert.equal(h.state().pipelines[0].agents.a.used, 1);
+});
+
+
+test("handoff keeps actual prepared destination identity and unlimited budgets through the send caller", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Continue verified work" }], {
+    reference: "https://chatgpt.com/space/page_checkpoint",
+    agents: [{ id: "a", url: "https://chatgpt.com/c/a", budget: null }]
+  });
+  await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
+  h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
+  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+    conversationUrl: job.kind === "HANDOFF" ? "https://chatgpt.com/c/replacement" : job.url, tabId: 8, documentId: "handoff-destination" }));
+  await h.runner.tick();
+  const bootstrap = h.state().pipelines[0].agents.a.bootstrap;
+  assert.equal(bootstrap.destination.chatId, "replacement");
+  assert.equal(bootstrap.destination.binding.documentId, "handoff-destination");
+  assert.equal(h.sent.length, 2);
+});
+
+
+test("final handoff authorization requires its claimed native document and prepared URL", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Continue verified work" }], { reference: "https://chatgpt.com/space/page_checkpoint" });
+  await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
+  h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
+  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+    conversationUrl: job.kind === "HANDOFF" ? "https://chatgpt.com/c/replacement" : job.url, tabId: 8, documentId: "handoff-destination" }));
+  const authorizations = [];
+  h.onSend(async job => {
+    if (job.kind !== "HANDOFF") return;
+    authorizations.push(await h.runner.authorize(job.ticket, job.url));
+    h.saved.jobs[job.ticket].documentId = "stale-document";
+    authorizations.push(await h.runner.authorize(job.ticket, job.url));
+    h.saved.jobs[job.ticket].documentId = job.documentId;
+    h.saved.jobs[job.ticket].preparedUrl = "https://chatgpt.com/c/stale-destination";
+    authorizations.push(await h.runner.authorize(job.ticket, job.url));
+    h.saved.jobs[job.ticket].preparedUrl = job.preparedUrl;
+  });
+  await h.runner.tick();
+  assert.deepEqual(authorizations, [true, false, false]);
+  assert.equal(h.sent.length, 2);
+});
+
+
+test("runner carries recorded visit identity through final handoff authorization", async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Continue verified work" }], { reference: "https://chatgpt.com/space/page_checkpoint" });
+  await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
+  h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
+  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+    conversationUrl: job.kind === "HANDOFF" ? "https://chatgpt.com/c/replacement" : job.url,
+    tabId: 8, documentId: "handoff-destination", visitId: "visit-one" }));
+  const authorizations = [], visits = [];
+  h.onSend(async job => {
+    if (job.kind !== "HANDOFF") return;
+    visits.push(job.visitId);
+    authorizations.push(await h.runner.authorize(job.ticket, job.url));
+    h.saved.jobs[job.ticket].visitId = "visit-two";
+    authorizations.push(await h.runner.authorize(job.ticket, job.url));
+    delete h.saved.jobs[job.ticket].visitId;
+    authorizations.push(await h.runner.authorize(job.ticket, job.url));
+    h.saved.jobs[job.ticket].visitId = job.visitId;
+    authorizations.push(await h.runner.authorize(job.ticket, job.url));
+  });
+  await h.runner.tick();
+  assert.deepEqual(visits, ["visit-one"]);
+  assert.deepEqual(authorizations, [true, false, false, true]);
+  assert.equal(h.state().pipelines[0].agents.a.bootstrap.destination.binding.visitId, "visit-one");
+});
+
+for (const status of ["UNKNOWN", "SENT"]) test(`runner handoff reconciliation forwards a changed native visit from ${status} and waits for the matching visit`, async () => {
+  const h = fixture([{ id: "task", agent: "a", prompt: "Continue verified work" }], { reference: "https://chatgpt.com/space/page_checkpoint" });
+  await h.runner.start("live", { autoHandoff: true }); await h.runner.tick();
+  h.observations.set(h.sent[0].ticket, { status: "CONTEXT", observedAt: h.now(), delivered: true, proof: "Context limit" });
+  h.prepare(job => ({ status: "READY", model: "fixture-model", effort: "high", observedAt: h.now(),
+    conversationUrl: job.url, tabId: 8, documentId: "handoff-destination", visitId: "visit-one" }));
+  if (status === "UNKNOWN") h.fail("Bootstrap receipt uncertain");
+  await h.runner.tick();
+  const ticket = h.state().pipelines[0].agents.a.bootstrap.ticket;
+  const observed = { status: "ANSWERED", observedAt: h.now(), delivered: true, proof: "Visible bootstrap",
+    url: "https://chatgpt.com/c/replacement", tabId: 8, documentId: "handoff-destination", text: "BINDUNG_BEREIT" };
+  h.observations.set(ticket, { ...observed, visitId: "visit-two" });
+  await h.runner.tick();
+  assert.equal(h.state().pipelines[0].agents.a.bootstrap.status, status);
+  assert.equal(h.state().pipelines[0].plan.agents[0].url, "https://chatgpt.com/c/a");
+  h.fail(undefined);
+  h.observations.set(ticket, { ...observed, visitId: "visit-one" });
+  await h.runner.tick();
+  assert.equal(h.state().pipelines[0].agents.a.generation, 2);
+  assert.equal(h.state().pipelines[0].plan.agents[0].binding.visitId, "visit-one");
 });

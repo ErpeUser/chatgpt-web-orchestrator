@@ -140,7 +140,7 @@ test("T098 distinguishes reserved budget, confirmed outgoing turns, and unknown 
   const unclear = hold("peer");
   begin(unclear.ticket);
   action("delivery", { ticket: unclear.ticket, outcome: "UNKNOWN" });
-  assert.deepEqual(view().metrics, { reserved: 2, confirmed: 1, unknown: 1 });
+  assert.deepEqual(view().metrics, { reserved: 2, confirmed: 1, observed: 0, unknown: 1 });
 });
 
 test("T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine", () => {

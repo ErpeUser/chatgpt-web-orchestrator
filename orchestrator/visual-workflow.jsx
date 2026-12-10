@@ -6,7 +6,7 @@ import "@xyflow/react/dist/style.css";
 import "./visual-workflow.css";
 import {
   applyNodeMoves, changeConnection, copyGroup, countAgents, displayStatus, groupAncestry, groupMembers, identifier,
-  insertOnConnection, moveToGroup, nodeSize, observationFreshness, placeSteps, removeSteps, stepName, updateStep
+  insertOnConnection, moveToGroup, nodeSize, nullableNumber, observationFreshness, placeSteps, removeSteps, stepName, updateStep
 } from "./visual-workflow-model.mjs";
 import { PromptSources } from "./visual-workflow-sources.jsx";
 
@@ -195,7 +195,7 @@ function ChatFields({ includeWorkflow, onSubmit, loadChats }) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     onSubmit(data.get("workflow")?.trim(), {
-      id: makeId("chat"), name: data.get("name").trim(), url: data.get("url").trim(), budget: Number(data.get("budget"))
+      id: makeId("chat"), name: data.get("name").trim(), url: data.get("url").trim(), budget: nullableNumber(data.get("budget"))
     }, data.get("projectUrl")?.trim());
   }}>
     {includeWorkflow && <label>Ablaufname<input name="workflow" required maxLength={100} autoFocus /></label>}
@@ -215,7 +215,7 @@ function ChatFields({ includeWorkflow, onSubmit, loadChats }) {
     <details open={choice === ""}><summary>Chat-Verknüpfung</summary>
       <label>ChatGPT-Chatlink<input type="url" name="url" placeholder="https://chatgpt.com/c/…" required /></label>
     </details>
-    <label>Genehmigtes Arbeitsbudget<input type="number" name="budget" min="1" defaultValue="1" required /></label>
+    <label>Genehmigtes Arbeitsbudget<input type="number" name="budget" min="1" defaultValue="" /></label>
     <button className="button primary">{includeWorkflow ? "Ablauf erstellen" : "Chat hinzufügen"}</button>
   </form>;
 }
@@ -263,12 +263,12 @@ function StepInspector({ plan, plans, step, update, snapshot, apply, actions, se
     const changes = {
       ...rest, title: field("title") || undefined, agent: field("agent"), prompt: field("prompt") || undefined,
       reference: field("reference") || undefined, join: field("join"), source: field("source"), execution: field("execution") || undefined,
-      maxAttempts: Number(data.get("attempts")), repeat: Number(data.get("repeat")),
+      maxAttempts: Number(data.get("attempts")), repeat: nullableNumber(data.get("repeat")),
       repeatWhile: field("repeatWhile") || undefined, priority: Number(data.get("priority")),
       events: field("events").split(/\s*,\s*/).filter(Boolean),
       resources: field("resources").split(/\s*,\s*/).filter(Boolean), preferences
     };
-    update(changes, field("group") || "default", selectedIds, Number(data.get("budget")));
+    update(changes, field("group") || "default", selectedIds, nullableNumber(data.get("budget")));
   }}>
     <h3>Schritt bearbeiten</h3>
     <label>Aufgabe<input name="title" defaultValue={step.title} maxLength={100} /></label>
@@ -287,7 +287,7 @@ function StepInspector({ plan, plans, step, update, snapshot, apply, actions, se
     <details>
       <summary>Ausführung und Thinking</summary>
       <ExecutionField value={step.execution} />
-      <label>Genehmigtes Chatbudget<input key={`${agentId}:${agent?.budget}`} name="budget" type="number" min="1" defaultValue={agent?.budget} required /></label>
+      <label>Genehmigtes Chatbudget<input key={`${agentId}:${agent?.budget}`} name="budget" type="number" min="1" defaultValue={agent?.budget ?? ""} /></label>
       <small>Für alle Schritte von {agent?.name}. Davon {runtimeAgents?.[agentId]?.used ?? 0} belegt.</small>
       {snapshot?.execution && <small>Gespeichert: {snapshot.execution === "MANUAL" ? "Manuell · Start für diesen Schritt erforderlich" : "Automatisch bei gestartetem Ablauf"}</small>}
       <label>Auftragsherkunft<select name="source" defaultValue={step.source}>
@@ -310,7 +310,7 @@ function StepInspector({ plan, plans, step, update, snapshot, apply, actions, se
         const from = event.currentTarget.form.elements.dependency.value;
         if (from) apply(changeConnection(plan, from, step.id, "dependency"));
       }}>Abhängigkeit hinzufügen</button>
-      <label>Erfolgreiche Durchläufe<input type="number" min="1" name="repeat" defaultValue={step.repeat ?? 1} required /></label>
+      <label>Erfolgreiche Durchläufe<input type="number" min="1" name="repeat" defaultValue={step.repeat === undefined ? 1 : step.repeat ?? ""} /></label>
       <label>Wiederholen bei Ergebniswert<input name="repeatWhile" defaultValue={step.repeatWhile} /></label>
       <label>Technische Versuche<input type="number" min="1" name="attempts" defaultValue={step.maxAttempts ?? 1} required /></label>
       <label>Priorität<input type="number" name="priority" defaultValue={step.priority ?? 0} required /></label>
@@ -358,7 +358,7 @@ function Stats({ rows, runtime, plan, now }) {
     [agents.blocked, "Blockiert / Fehler", "blocked"],
     [agents.unknown, "Unbekannt / veraltet", "unknown"]
   ];
-  const remaining = plan.agents.reduce((sum, agent) => sum + Math.max(0, agent.budget - (runtime?.agents?.[agent.id]?.used ?? 0)), 0);
+  const remaining = plan.agents.some(agent => agent.budget == null) ? "∞" : plan.agents.reduce((sum, agent) => sum + Math.max(0, agent.budget - (runtime?.agents?.[agent.id]?.used ?? 0)), 0);
   return <div className="studio-stats" aria-label="Agentenübersicht">
     <span title="Jeder Agent zählt einmal. Vorrang bei mehreren Schritten: beobachtete Arbeit, Blocker/Fehler/unklare Zustellung, unbekannt, offen, abgeschlossen. Ohne Schritte: offen. Alle Schritte erfolgreich oder übersprungen: abgeschlossen.">Agenten</span>
     {counts.map(([count, label, tone]) => <div key={tone}><i data-tone={tone} /><strong>{count}</strong> {label}</div>)}
@@ -689,7 +689,7 @@ function GraphStudio({ model, actions }) {
     const data = new FormData(value);
     const field = name => data.get(name).trim();
     const preferences = { ...plan.preferences, model: field("model") || undefined, effort: field("effort") || undefined };
-    remember({ ...plan, name: field("name"), concurrency: Number(field("concurrency")), reference: field("reference") || undefined,
+    remember({ ...plan, name: field("name"), concurrency: nullableNumber(field("concurrency")), reference: field("reference") || undefined,
       execution: field("execution") || undefined, preferences });
     showDialog(null);
   }
@@ -860,14 +860,14 @@ function GraphStudio({ model, actions }) {
       {group && <form className="studio-form" key={`${group}:${formEpoch}`} onSubmit={event => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        const limit = Number(data.get("limit"));
+        const limit = nullableNumber(data.get("limit"));
         const name = data.get("parent");
         const parents = { ...plan.groupParents, [group]: name || undefined };
         const preferences = { ...plan.groupPreferences?.[group], model: data.get("model").trim() || undefined,
           effort: data.get("effort").trim() || undefined };
         remember({
-          ...plan, groupLimits: { ...plan.groupLimits, [group]: limit || undefined },
-          groupRepeats: { ...plan.groupRepeats, [group]: Number(data.get("repeat")) },
+          ...plan, groupLimits: { ...plan.groupLimits, [group]: limit },
+          groupRepeats: { ...plan.groupRepeats, [group]: nullableNumber(data.get("repeat")) },
           groupRepeatWhile: { ...plan.groupRepeatWhile, [group]: data.get("whileStep") && data.get("whileRoute").trim()
             ? { step: data.get("whileStep"), equals: data.get("whileRoute").trim() } : undefined },
           groupPreferences: { ...plan.groupPreferences, [group]: preferences }, groupParents: parents,
@@ -876,8 +876,8 @@ function GraphStudio({ model, actions }) {
       }}>
         <h3>Gruppe {group}</h3>
         <ExecutionField value={plan.groupExecution?.[group]} />
-        <label>Parallele Schritte<input type="number" min="1" name="limit" defaultValue={plan.groupLimits?.[group]} /></label>
-        <label>Erfolgreiche Durchläufe<input type="number" min="1" name="repeat" defaultValue={plan.groupRepeats?.[group] ?? 1} required /></label>
+        <label>Parallele Schritte<input type="number" min="1" name="limit" defaultValue={plan.groupLimits?.[group] ?? ""} /></label>
+        <label>Erfolgreiche Durchläufe<input type="number" min="1" name="repeat" defaultValue={plan.groupRepeats?.[group] === undefined ? 1 : plan.groupRepeats[group] ?? ""} /></label>
         <label>Ergebnisbedingung der Wiederholung<select name="whileStep" defaultValue={plan.groupRepeatWhile?.[group]?.step ?? ""}>
           <option value="">Feste Anzahl</option>
           {(graph.groups.get(group) ?? []).map(id => <option key={id} value={id}>{stepLabel(plan, id)}</option>)}
@@ -909,7 +909,7 @@ function GraphStudio({ model, actions }) {
         const data = new FormData(event.currentTarget);
         const field = name => data.get(name).trim();
         const updated = {
-          ...agent, name: field("name"), budget: Number(field("budget")),
+          ...agent, name: field("name"), budget: nullableNumber(field("budget")),
           execution: field("execution") || undefined,
           preferences: { ...agent.preferences, model: field("model") || undefined, effort: field("effort") || undefined }
         };
@@ -917,7 +917,7 @@ function GraphStudio({ model, actions }) {
         showDialog(null);
       }}>
         <label>Chatname<input name="name" defaultValue={agent.name} required maxLength={100} /></label>
-        <label>Genehmigtes Arbeitsbudget<input name="budget" min="1" type="number" defaultValue={agent.budget} required /></label>
+        <label>Genehmigtes Arbeitsbudget<input name="budget" min="1" type="number" defaultValue={agent.budget ?? ""} /></label>
         <ExecutionField value={agent.execution} />
         <label>Modell<input name="model" defaultValue={agent.preferences?.model} placeholder="Standard übernehmen" /></label>
         <label>Thinking-Stufe<input name="effort" defaultValue={agent.preferences?.effort} placeholder="Standard übernehmen" /></label>
@@ -997,7 +997,7 @@ function GraphStudio({ model, actions }) {
     {dialog === "settings" && <Dialog title="Ablaufeinstellungen" onClose={() => showDialog(null)}>
       <form className="studio-form" onSubmit={event => { event.preventDefault(); settings(event.currentTarget); }}>
         <label>Name<input name="name" defaultValue={plan.name} required maxLength={100} /></label>
-        <label>Parallele Chats<input name="concurrency" type="number" min="1" defaultValue={plan.concurrency} required /></label>
+        <label>Parallele Chats<input name="concurrency" type="number" min="1" defaultValue={plan.concurrency ?? ""} /></label>
         <ExecutionField value={plan.execution} />
         <small>Übernehmen verwendet automatisch. Einzelne Chats, Gruppen und Schritte können abweichen.</small>
         <label>Gemeinsame Auftragsreferenz<input name="reference" defaultValue={plan.reference} /></label>

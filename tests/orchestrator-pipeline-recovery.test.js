@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Core = require("../orchestrator/core.js");
+const Pipeline = require("../orchestrator/pipeline.js");
 
 const projectId = "00000000000000000000000000000001";
 const projectUrl = `https://chatgpt.com/g/g-p-${projectId}/project`;
@@ -445,3 +446,317 @@ for (const sourceKind of ["OBSERVE", "unbound NEW"]) {
     assert.equal(h.get().runs.research.ticket, original.ticket);
   });
 }
+
+
+test("shared physical chats serialize across workflows while independent work remains ready", () => {
+  const h = harness();
+  const other = plan("two");
+  other.agents[0].url = "https://chatgpt.com/c/one-primary";
+  h.run("add", { plan: other });
+  h.run("control", { pipelineId: "two", status: "READY" });
+  const first = h.reserve().ticket;
+  const secondView = () => h.run("view", { pipelineId: "two" });
+  assert.deepEqual(secondView().ready, ["outside"]);
+  assert.throws(() => h.run("reserve", { pipelineId: "two", step: "research", revision: 1 }), /bereit/);
+  h.begin(first);
+  h.delivery(first, "UNKNOWN");
+  h.run("control", { status: "PAUSED" });
+  assert.deepEqual(secondView().ready, ["outside"]);
+  h.delivery(first);
+  assert.deepEqual(secondView().ready, ["outside"]);
+  h.result(first, "SUCCESS");
+  assert.ok(secondView().ready.includes("research"));
+});
+
+test("pausing a provably unsent reservation suspends ownership and atomic resume never steals another claim", () => {
+  const config = plan();
+  const h = harness(config);
+  const other = plan("two");
+  other.agents[0].url = config.agents[0].url;
+  h.run("add", { plan: other });
+  h.run("control", { pipelineId: "two", status: "READY" });
+  const original = h.reserve().ticket;
+  h.run("control", { status: "PAUSED" });
+  assert.equal(h.get().runs.research.suspended, true);
+  assert.deepEqual(h.run("view", { includeReservedDrafts: true }).reservedDrafts, []);
+  const otherTicket = h.run("reserve", { pipelineId: "two", step: "research", revision: 1 }).ticket;
+  h.run("control", { status: "READY" });
+  assert.equal(h.get().runs.research.suspended, true);
+  assert.throws(() => h.begin(original), /freigegeben|reserviert/);
+  assert.throws(() => h.reserve(), /bereit/);
+  h.run("delivery", { pipelineId: "two", ticket: otherTicket, outcome: "NOT_SENT", proof: "Confirmed never submitted" });
+  assert.ok(h.inspect().ready.includes("research"));
+  assert.equal(h.reserve().ticket, original);
+  assert.equal(h.get().runs.research.suspended, undefined);
+  assert.equal(h.get().agents.primary.used, 1);
+  h.begin(original);
+  h.delivery(original);
+});
+
+test("restoration retains physical ownership of unresolved work and rejects a conflicting active claim", () => {
+  const h = harness();
+  const original = h.reserve().ticket;
+  const { backup } = h.run("export");
+  const other = plan("two");
+  other.agents[0].url = "https://chatgpt.com/c/one-primary";
+  let otherState = Core.apply(undefined, { type: "pipeline/add", plan: other, confirmed: true, now: 1000 }).state;
+  otherState = Core.apply(otherState, { type: "pipeline/control", pipelineId: "two", status: "READY", confirmed: true, now: 1000 }).state;
+  const restored = Core.apply(otherState, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }).state;
+  assert.equal(restored.pipelines.find(p => p.plan.id === "one").runs.research.status, "UNKNOWN");
+  assert.equal(restored.pipelines.find(p => p.plan.id === "one").runs.research.ticket, original);
+  assert.deepEqual(Core.apply(restored, { type: "pipeline/view", pipelineId: "two", now: 1000 }).ready, ["outside"]);
+  otherState = Core.apply(otherState, { type: "pipeline/reserve", pipelineId: "two", step: "research", revision: 1, confirmed: true, now: 1000 }).state;
+  assert.throws(() => Core.apply(otherState, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }), /Chat|Ressource/);
+});
+
+test("two logical agents may share one configured physical chat but cannot reserve it twice", () => {
+  const config = plan();
+  config.agents[1].url = "https://chatgpt.com/c/one-primary";
+  config.steps[1].needs = [];
+  const h = harness(config);
+  const first = h.reserve().ticket;
+  assert.throws(() => h.reserve("outside"), /bereit/);
+  assert.ok(h.inspect().ready.includes("follow"));
+  h.delivery(first, "NOT_SENT");
+  assert.ok(h.inspect().ready.includes("outside"));
+});
+
+
+for (const otherFirst of [false, true]) test(`handoff destination is serialized with ordinary sends (${otherFirst ? "ordinary" : "handoff"} first)`, () => {
+  const h = harness();
+  const source = h.reserve().ticket;
+  h.begin(source); h.delivery(source);
+  h.run("control", { agent: "primary", status: "PAUSED" });
+  const transfer = { agent: "primary", generation: 1, step: "research", checkpoint: {
+    step: "research", generation: 1, ticket: source, reference: page
+  } };
+  const bootstrap = h.run("handoffReserve", transfer).ticket;
+  const other = plan("two");
+  other.steps[0].resources = [];
+  const destination = other.agents[0].url;
+  h.run("add", { plan: other });
+  h.run("control", { pipelineId: "two", status: "READY" });
+  const observation = h.observe(bootstrap, { conversationUrl: destination, tabId: 7, documentId: "replacement-document" });
+  if (otherFirst) {
+    const competing = h.run("reserve", { pipelineId: "two", step: "research", revision: 1 }).ticket;
+    assert.throws(() => h.run("begin", { ticket: bootstrap, observation }), /reserviert/);
+    assert.equal(h.get().agents.primary.bootstrap.status, "RESERVED");
+    h.run("delivery", { pipelineId: "two", ticket: competing, outcome: "NOT_SENT", proof: "No outgoing message" });
+  }
+  h.run("begin", { ticket: bootstrap, observation });
+  assert.equal(h.get().agents.primary.bootstrap.destination.chatId, "two-primary");
+  assert.throws(() => h.run("reserve", { pipelineId: "two", step: "research", revision: 1 }), /bereit/);
+  const { backup } = h.run("export");
+  const idlePeer = Core.apply(undefined, { type: "pipeline/add", plan: other, confirmed: true, now: 1000 }).state;
+  const restored = Core.apply(idlePeer, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }).state;
+  assert.equal(restored.pipelines.find(p => p.plan.id === "one").agents.primary.bootstrap.destination.chatId, "two-primary");
+  assert.throws(() => h.run("delivery", { ticket: bootstrap, outcome: "SENT", proof: "Wrong destination",
+    conversationUrl: other.agents[1].url, tabId: 7, documentId: "replacement-document" }), /Chat|Ziel/);
+  h.run("delivery", { ticket: bootstrap, outcome: "SENT", proof: "Matching destination", conversationUrl: destination, tabId: 7, documentId: "replacement-document" });
+  h.run("handoff", { ...transfer, bootstrapTicket: bootstrap, url: destination });
+});
+
+
+test("known handoff destinations survive ambiguous receipts and completed replacement restore", () => {
+  const h = harness();
+  const source = h.reserve().ticket;
+  h.begin(source); h.delivery(source);
+  h.run("control", { agent: "primary", status: "PAUSED" });
+  const transfer = { agent: "primary", generation: 1, step: "research", checkpoint: {
+    step: "research", generation: 1, ticket: source, reference: page
+  } };
+  const ticket = h.run("handoffReserve", transfer).ticket;
+  const url = "https://chatgpt.com/c/replacement-destination";
+  h.run("begin", { ticket, observation: h.observe(ticket, { conversationUrl: url, tabId: 0, documentId: "new-document" }) });
+  h.run("delivery", { ticket, outcome: "UNKNOWN", conversationUrl: undefined, tabId: 0, documentId: "new-document" });
+  assert.equal(h.get().agents.primary.bootstrap.status, "UNKNOWN");
+  assert.equal(h.get().agents.primary.bootstrap.destination.chatId, "replacement-destination");
+  h.run("delivery", { ticket, outcome: "SENT", proof: "Visible original bootstrap", conversationUrl: url, tabId: 0, documentId: "new-document" });
+  h.run("handoff", { ...transfer, bootstrapTicket: ticket, url });
+  const { backup } = h.run("export");
+  const restored = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }).state;
+  assert.equal(restored.pipelines[0].agents.primary.bootstrap.status, "COMPLETE");
+  assert.equal(restored.pipelines[0].agents.primary.bootstrap.destination.chatId, "replacement-destination");
+});
+
+
+test("temporary handoff document ownership remains protected when promoted to a durable chat identity", () => {
+  const h = harness();
+  const peer = plan("two"); peer.steps[0].resources = [];
+  h.run("add", { plan: peer });
+  const transfers = {};
+  for (const pipelineId of ["one", "two"]) {
+    h.run("control", { pipelineId, status: "READY" });
+    const source = h.run("reserve", { pipelineId, step: "research", revision: 1 }).ticket;
+    h.run("begin", { pipelineId, ticket: source, observation: h.observe(source) });
+    h.run("delivery", { pipelineId, ticket: source, outcome: "SENT", proof: "Visible source turn" });
+    h.run("control", { pipelineId, agent: "primary", status: "PAUSED" });
+    transfers[pipelineId] = h.run("handoffReserve", { pipelineId, agent: "primary", generation: 1, step: "research",
+      checkpoint: { step: "research", generation: 1, ticket: source, reference: page } }).ticket;
+  }
+  const observation = ticket => h.observe(ticket, { conversationUrl: projectUrl, tabId: 0, documentId: "same-new-document" });
+  h.run("begin", { ticket: transfers.one, observation: observation(transfers.one) });
+  assert.throws(() => h.run("begin", { pipelineId: "two", ticket: transfers.two, observation: observation(transfers.two) }), /reserviert/);
+  h.run("delivery", { ticket: transfers.one, outcome: "SENT", proof: "First outgoing turn created its URL",
+    conversationUrl: "https://chatgpt.com/c/promoted", tabId: 0, documentId: "same-new-document" });
+  assert.equal(h.get().agents.primary.bootstrap.destination.chatId, "promoted");
+  assert.throws(() => h.run("begin", { pipelineId: "two", ticket: transfers.two, observation: observation(transfers.two) }), /reserviert/);
+});
+
+test("a suspended unsent reservation restores beside an active peer without gaining dispatch ownership", () => {
+  const h = harness();
+  const ticket = h.reserve().ticket;
+  h.run("control", { status: "PAUSED" });
+  const { backup } = h.run("export");
+  const peer = plan("two"); peer.agents[0].url = "https://chatgpt.com/c/one-primary";
+  let state = Core.apply(undefined, { type: "pipeline/add", plan: peer, confirmed: true, now: 1000 }).state;
+  for (const fields of [{ type: "pipeline/control", status: "READY" }, { type: "pipeline/reserve", step: "research", revision: 1 }])
+    state = Core.apply(state, { pipelineId: "two", confirmed: true, now: 1000, ...fields }).state;
+  state = Core.apply(state, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }).state;
+  const view = Core.apply(state, { type: "pipeline/view", pipelineId: "one", includeReservedDrafts: true, now: 1000 });
+  assert.equal(view.steps[0].ticket, ticket);
+  assert.equal(view.steps[0].suspended, true);
+  assert.deepEqual(view.reservedDrafts, []);
+  assert.equal(view.metrics.reserved, 1);
+});
+
+
+test("a later manual handoff does not inherit a completed bootstrap destination", () => {
+  const h = harness();
+  const source = h.reserve().ticket;
+  h.begin(source); h.delivery(source);
+  h.run("control", { agent: "primary", status: "PAUSED" });
+  const transfer = { agent: "primary", generation: 1, step: "research", checkpoint: {
+    step: "research", generation: 1, ticket: source, reference: page
+  } };
+  const bootstrap = h.run("handoffReserve", transfer).ticket;
+  const firstUrl = "https://chatgpt.com/c/first-replacement";
+  h.run("begin", { ticket: bootstrap, observation: h.observe(bootstrap, {
+    conversationUrl: firstUrl, tabId: 7, documentId: "first-replacement-document"
+  }) });
+  h.run("delivery", { ticket: bootstrap, outcome: "SENT", proof: "Visible bootstrap", conversationUrl: firstUrl });
+  h.run("handoff", { ...transfer, bootstrapTicket: bootstrap, url: firstUrl });
+  h.run("control", { agent: "primary", status: "READY" });
+  const current = h.reserve().ticket;
+  h.begin(current); h.delivery(current);
+  h.run("control", { agent: "primary", status: "PAUSED" });
+  const nextUrl = "https://chatgpt.com/c/second-replacement";
+  h.run("handoff", { agent: "primary", generation: 2, step: "research", url: nextUrl, checkpoint: {
+    step: "research", generation: 2, ticket: current, reference: page
+  } });
+  assert.deepEqual(h.get().plan.agents[0].binding, { url: nextUrl });
+  assert.equal(h.get().agents.primary.generation, 3);
+  const { backup } = h.run("export");
+  const restored = Core.apply(undefined, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }).state;
+  assert.deepEqual(restored.pipelines[0].plan.agents[0].binding, { url: nextUrl });
+  assert.equal(restored.pipelines[0].agents.primary.used, 3);
+});
+
+
+for (const limit of ["workflow", "group"]) for (const resume of ["control", "reserve"]) {
+  test(`suspended reservation respects ${limit} capacity and ${resume} reacquires its original charge`, () => {
+    const config = plan();
+    if (limit === "workflow") config.concurrency = 1;
+    else {
+      config.groupLimits = { main: 1 };
+      config.steps.find(step => step.id === "outside").group = "main";
+    }
+    const h = harness(config);
+    const first = h.reserve().ticket;
+    h.run("control", { agent: "primary", status: "PAUSED" });
+    const second = h.reserve("outside").ticket;
+    h.begin(second); h.delivery(second);
+    h.run("control", { agent: "primary", status: "READY" });
+    assert.equal(h.get().runs.research.suspended, true);
+    assert.deepEqual(h.run("view", { includeReservedDrafts: true }).reservedDrafts, []);
+    assert.throws(() => h.reserve(), /bereit/);
+    assert.throws(() => h.begin(first), /freigegeben/);
+    assert.equal(Object.values(h.get().runs).filter(run => run.status === "WORKING").length, 1);
+    h.result(second, "SUCCESS");
+    assert.ok(h.inspect().ready.includes("research"));
+    assert.equal(h.get().runs.research.suspended, true, "read-only views do not reacquire ownership");
+    assert.equal(Pipeline.canCopy(h.inspect().state, h.get(), h.get().plan.steps[0], h.get().runs.research), false);
+    if (resume === "control") h.run("control", { agent: "primary", status: "READY" });
+    else assert.equal(h.reserve().ticket, first);
+    assert.equal(h.get().runs.research.suspended, undefined);
+    assert.equal(h.get().runs.research.ticket, first);
+    assert.equal(h.get().agents.primary.used, 1);
+    assert.equal(h.get().sequence, 2);
+    h.begin(first); h.delivery(first);
+    assert.equal(Object.values(h.get().runs).filter(run => run.status === "WORKING").length, 1);
+  });
+}
+
+
+function pendingHandoffs() {
+  const h = harness();
+  const peer = plan("two"); peer.steps[0].resources = [];
+  h.run("add", { plan: peer });
+  const tickets = {};
+  for (const pipelineId of ["one", "two"]) {
+    h.run("control", { pipelineId, status: "READY" });
+    const source = h.run("reserve", { pipelineId, step: "research", revision: 1 }).ticket;
+    h.run("begin", { pipelineId, ticket: source, observation: h.observe(source) });
+    h.run("delivery", { pipelineId, ticket: source, outcome: "SENT", proof: "Visible source turn" });
+    h.run("control", { pipelineId, agent: "primary", status: "PAUSED" });
+    tickets[pipelineId] = h.run("handoffReserve", { pipelineId, agent: "primary", generation: 1, step: "research",
+      checkpoint: { step: "research", generation: 1, ticket: source, reference: page } }).ticket;
+  }
+  return { h, tickets };
+}
+
+for (const missing of ["visitId", "documentId", "tabId"]) for (const partialFirst of [true, false]) {
+  test(`partial handoff identity ${missing} stays exclusive with ${partialFirst ? "partial" : "full"} claim first and after restore/promotion`, () => {
+    const { h, tickets } = pendingHandoffs();
+    const full = { conversationUrl: projectUrl, tabId: 7, documentId: "same-document", visitId: "same-visit" };
+    const partial = { ...full }; delete partial[missing];
+    const first = partialFirst ? partial : full;
+    const second = partialFirst ? full : partial;
+    h.run("begin", { ticket: tickets.one, observation: h.observe(tickets.one, first) });
+    assert.throws(() => h.run("begin", { pipelineId: "two", ticket: tickets.two,
+      observation: h.observe(tickets.two, second) }), /reserviert/);
+    const { backup } = h.run("export");
+    const state = h.inspect().state;
+    const peerOnly = { ...state, pipelines: state.pipelines.filter(pipeline => pipeline.plan.id === "two") };
+    const peerActive = Core.apply(peerOnly, { type: "pipeline/begin", pipelineId: "two", ticket: tickets.two,
+      observation: h.observe(tickets.two, second), confirmed: true, now: 1000 }).state;
+    assert.throws(() => Core.apply(peerActive, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }), /Chat|Ressource/);
+    h.run("delivery", { ticket: tickets.one, outcome: "SENT", proof: "Promoted original document",
+      ...first, conversationUrl: "https://chatgpt.com/c/promoted-partial" });
+    assert.throws(() => h.run("begin", { pipelineId: "two", ticket: tickets.two,
+      observation: h.observe(tickets.two, second) }), /reserviert/);
+  });
+}
+
+test("known distinct temporary visits may hold separate claims and retain that distinction on restore", () => {
+  const { h, tickets } = pendingHandoffs();
+  for (const pipelineId of ["one", "two"]) h.run("begin", { pipelineId, ticket: tickets[pipelineId],
+    observation: h.observe(tickets[pipelineId], { conversationUrl: projectUrl, tabId: 7,
+      documentId: "same-document", visitId: `visit-${pipelineId}` }) });
+  const { backup } = h.run("export");
+  const state = h.inspect().state;
+  const peerOnly = { ...state, pipelines: state.pipelines.filter(pipeline => pipeline.plan.id === "two") };
+  const restored = Core.apply(peerOnly, { type: "pipeline/restore", backup, confirmed: true, now: 1000 }).state;
+  assert.deepEqual(restored.pipelines.map(pipeline => pipeline.agents.primary.bootstrap.destination.binding.visitId).sort(), ["visit-one", "visit-two"]);
+});
+
+test("handoff destination updates and final authorization reject a changed or unverified recorded visit", () => {
+  const { h, tickets } = pendingHandoffs();
+  const native = { conversationUrl: projectUrl, tabId: 7, documentId: "same-document", visitId: "visit-one" };
+  h.run("begin", { ticket: tickets.one, observation: h.observe(tickets.one, native) });
+  const authorized = observed => Pipeline.canSendBootstrap(h.inspect().state, h.get(), "primary", observed);
+  assert.equal(authorized(native), true);
+  assert.equal(authorized({ ...native, visitId: "visit-two" }), false);
+  const missing = { ...native }; delete missing.visitId;
+  assert.equal(authorized(missing), false);
+  assert.throws(() => h.run("delivery", { ticket: tickets.one, outcome: "UNKNOWN", ...native, visitId: "visit-two" }), /veraltet/);
+  h.run("delivery", { ticket: tickets.one, outcome: "UNKNOWN", documentId: native.documentId });
+  assert.equal(h.get().agents.primary.bootstrap.destination.binding.visitId, native.visitId);
+  const url = "https://chatgpt.com/c/visit-replacement";
+  h.run("delivery", { ticket: tickets.one, outcome: "SENT", proof: "Verified original visit", ...native, conversationUrl: url });
+  const transfer = { agent: "primary", generation: 1, step: "research", bootstrapTicket: tickets.one, url,
+    checkpoint: { step: "research", generation: 1, ticket: h.get().runs.research.ticket, reference: page } };
+  assert.throws(() => h.run("handoff", { ...transfer, ...native, visitId: "visit-two" }), /veraltet/);
+  h.run("handoff", { ...transfer, ...native });
+  assert.equal(h.get().plan.agents[0].binding.visitId, "visit-one");
+});

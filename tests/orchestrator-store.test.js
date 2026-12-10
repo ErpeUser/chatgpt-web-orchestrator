@@ -6,7 +6,7 @@ const { runInNewContext } = require("node:vm");
 
 const source = () => readFileSync(join(__dirname, "../orchestrator/store.js"), "utf8");
 
-function fixture() {
+function fixture(core) {
   const saved = {};
   let tail = Promise.resolve();
   let failWrite = false;
@@ -27,7 +27,7 @@ function fixture() {
       Object.assign(saved, structuredClone(changes));
     }
   };
-  const YOLOOrchestratorCore = {
+  const YOLOOrchestratorCore = core ?? {
     apply(state = { count: 0 }, action) {
       if (action.type === "read") return { state };
       if (state.count) throw new Error("duplicate scheduling attempt");
@@ -96,4 +96,24 @@ test("validating fresh and invalid imported plans does not initialize or write s
   assert.equal(invalid.issues.some(issue => issue.severity === "ERROR"), true);
   assert.equal(writes, 0);
   assert.deepEqual(saved, {});
+});
+
+
+test("concurrent workflow reservations use the shared store lock for one canonical physical chat", async () => {
+  const { openTab } = fixture(require("../orchestrator/core.js"));
+  const one = openTab(), two = openTab();
+  for (const id of ["one", "two"]) {
+    await one.run({ type: "pipeline/add", confirmed: true, now: 1000, plan: {
+      id, agents: [{ id: "chat", url: "https://chatgpt.com/c/shared-atomic", budget: null }],
+      steps: [{ id: "work", agent: "chat", prompt: "Work" }]
+    } });
+    await one.run({ type: "pipeline/control", pipelineId: id, status: "READY", confirmed: true, now: 1000 });
+  }
+  const result = await Promise.allSettled([one, two].map((tab, index) => tab.run({
+    type: "pipeline/reserve", pipelineId: index ? "two" : "one", step: "work", revision: 1, confirmed: true, now: 1000
+  })));
+  assert.equal(result.filter(entry => entry.status === "fulfilled").length, 1);
+  assert.match(result.find(entry => entry.status === "rejected").reason.message, /bereit/);
+  const { state } = await openTab().run({ type: "read" });
+  assert.equal(state.pipelines.reduce((sum, pipeline) => sum + pipeline.sequence, 0), 1);
 });

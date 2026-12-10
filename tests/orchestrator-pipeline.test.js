@@ -357,7 +357,7 @@ test("a persisted OBSERVE action cannot recover or begin an old send reservation
     observation: { status: "READY", bindingKey: ticket, observedAt: 1000, model: "fixture", effort: "standard" } }), /nicht zur Zustellung/);
 });
 
-test("planned targets do not claim a physical chat and existing exclusivity checks remain intact", () => {
+test("planned targets do not claim a physical chat and configured physical chats may be shared", () => {
   const config = plan();
   config.agents.forEach(agent => { agent.target = { kind: "NEW" }; });
   const h = runner(config);
@@ -369,11 +369,11 @@ test("planned targets do not claim a physical chat and existing exclusivity chec
   h.run("add", { plan: existing, confirmed: true });
   existing.id = "duplicate";
   const checked = h.run("validate", { plan: existing });
-  assert.ok(checked.issues.some(issue => issue.severity === "ERROR"));
-  assert.throws(() => h.run("add", { plan: existing, confirmed: true }), /bereits gebunden/);
+  assert.equal(checked.issues.some(issue => issue.severity === "ERROR"), false);
+  h.run("add", { plan: existing, confirmed: true });
   const repeated = plan();
   repeated.agents[1].url = repeated.agents[0].url;
-  assert.ok(Core.apply(undefined, { type: "pipeline/validate", plan: repeated, now: 1000 }).issues.some(issue => issue.severity === "ERROR"));
+  assert.equal(Core.apply(undefined, { type: "pipeline/validate", plan: repeated, now: 1000 }).issues.some(issue => issue.severity === "ERROR"), false);
 });
 
 
@@ -440,7 +440,7 @@ test("an idle paused EXISTING chat can become NEW beside another unbound NEW tar
   h.run("control", { agent: "author", status: "PAUSED", confirmed: true });
   const duplicate = structuredClone(proposal);
   duplicate.agents[0].target = { kind: "EXISTING", url: config.agents[2].url };
-  assert.throws(() => h.run("update", { confirmed: true, revision: 1, plan: duplicate }), /doppelt|gebunden/);
+  assert.ok(h.run("preview", { revision: 1, plan: duplicate }).changes.agents.includes("author"));
   h.run("update", { confirmed: true, revision: 1, plan: proposal });
   const view = h.run("view");
   assert.equal(view.revision, 2);
@@ -460,4 +460,138 @@ test("an idle paused EXISTING chat can become NEW beside another unbound NEW tar
   assert.throws(() => active.run("update", { confirmed: true, revision: 1, plan: busyProposal }), /Checkpoint/);
   assert.equal(active.run("view").steps[0].ticket, ticket);
   assert.equal(active.run("view").metrics.reserved, 1);
+});
+
+
+test("explicit finite repeats above 32 and optional execution limits survive normalization", () => {
+  const config = plan();
+  config.repeat = 40;
+  config.concurrency = null;
+  config.groupRepeats = { research: null };
+  config.groupLimits = { research: null };
+  config.steps[0].repeat = 40;
+  delete config.agents[0].budget;
+  config.agents[1].budget = null;
+  const h = runner(config);
+  const view = h.run("view");
+  assert.equal(view.config.repeat, 40);
+  assert.equal(view.config.steps[0].repeat, 40);
+  assert.equal(view.config.groupRepeats.research, null);
+  assert.equal(view.config.groupLimits.research, null);
+  assert.equal(view.config.concurrency, null);
+  assert.deepEqual(view.config.agents.map(agent => agent.budget), [null, null, 12]);
+  assert.equal(view.budgetRemaining, null);
+});
+
+test("an explicitly unlimited step passes 32 successful rounds and stops on its configured result route", () => {
+  const config = plan();
+  config.steps = [{ id: "one", agent: "author", prompt: "Continue", repeat: null, repeatWhile: "continue" }];
+  config.agents[0].budget = null;
+  const h = runner(config);
+  let first;
+  for (let i = 0; i < 35; i += 1) {
+    const ticket = h.reserve("one");
+    first ??= ticket;
+    h.send(ticket);
+    h.run("result", { ticket, outcome: "SUCCESS", proof: "fixture", output: { route: "continue" }, confirmed: true });
+  }
+  assert.deepEqual(h.run("view").ready, ["one"]);
+  assert.equal(h.run("view").steps[0].iteration, 36);
+  assert.throws(() => h.run("result", { ticket: first, outcome: "SUCCESS", proof: "stale", confirmed: true }), /veraltet/);
+  const last = h.reserve("one");
+  h.send(last);
+  h.run("result", { ticket: last, outcome: "SUCCESS", proof: "fixture", output: { route: "stop" }, confirmed: true });
+  assert.deepEqual(h.run("view").ready, []);
+  assert.equal(h.run("view").metrics.reserved, 36);
+});
+
+test("a finite budget stops an unlimited successful loop after exactly two sends", () => {
+  const config = plan();
+  config.steps = [{ id: "one", agent: "author", prompt: "Continue", repeat: null }];
+  config.agents = [{ ...config.agents[0], budget: 2 }];
+  const h = runner(config);
+  for (let i = 0; i < 2; i += 1) h.send(h.reserve("one"), { result: "SUCCESS" });
+  const view = h.run("view");
+  assert.deepEqual(view.ready, []);
+  assert.equal(view.budgetRemaining, 0);
+  assert.equal(view.metrics.reserved, 2);
+  assert.match(view.steps[0].repeatStop, /Budget/);
+});
+
+
+for (const observeWhen of ["NEXT_COMPLETED", "CURRENT_COMPLETED"]) test(`OBSERVE ${observeWhen} uses distinct reply identity without a send receipt or budget charge`, () => {
+  const config = plan();
+  config.agents = [config.agents[0]];
+  config.agents[0].budget = 1;
+  config.steps = [{ id: "read", agent: "author", action: "OBSERVE", observeWhen, repeat: null }];
+  const h = runner(config);
+  assert.deepEqual(h.run("view").ready, []);
+  assert.deepEqual(h.run("view").observeReady, ["read"]);
+  assert.throws(() => h.reserve("read"), /bereit/);
+  const snapshot = (replyId, replySequence, token, observedAt = 1000) => ({ status: "ANSWERED", observedAt,
+    bindingKey: token, replyId, replySequence, proof: "Visible completed reply" });
+  const start = () => h.run("observe", { step: "read", revision: 1, confirmed: true,
+    observation: snapshot("old", 1, h.run("view").steps[0].physicalKey), output: { text: "Old answer" } });
+  const first = start();
+  assert.ok(first.observationTicket);
+  assert.equal(first.ticket, undefined);
+  if (observeWhen === "NEXT_COMPLETED") {
+    assert.equal(first.accepted, false);
+    assert.equal(h.run("view").steps[0].status, "OBSERVING");
+    const old = h.run("observed", { observationTicket: first.observationTicket, confirmed: true,
+      observation: snapshot("old", 1, first.observationTicket) });
+    assert.equal(old.accepted, false);
+    h.run("observed", { observationTicket: first.observationTicket, confirmed: true,
+      observation: snapshot("new", 2, first.observationTicket), output: { text: "Next answer" } });
+  } else assert.equal(first.accepted, true);
+  const state = h.snapshot().pipelines[0];
+  assert.equal(state.sequence, 0);
+  assert.equal(state.agents.author.used, 0);
+  assert.equal(h.run("view").metrics.confirmed, 0);
+  assert.equal(h.run("view").metrics.observed, 1);
+  const receipt = state.archived[0];
+  for (const key of ["ticket", "sentAt", "delivery", "output"]) assert.equal(receipt[key], undefined);
+  const second = start();
+  assert.equal(second.accepted, false, "an already consumed current reply cannot complete another cycle");
+  assert.notEqual(second.observationTicket, first.observationTicket);
+  assert.throws(() => h.run("observed", { observationTicket: first.observationTicket, confirmed: true,
+    observation: snapshot("new", 2, first.observationTicket) }), /veraltet/);
+});
+
+
+for (const observeWhen of ["CURRENT_COMPLETED", "NEXT_COMPLETED"]) test(`OBSERVE ${observeWhen} preserves the explicit completion approval before releasing its result`, () => {
+  const config = plan();
+  config.steps = [
+    { id: "read", agent: "author", action: "OBSERVE", observeWhen, completion: "APPROVAL" },
+    { id: "follow", agent: "verify", promptSources: [{ type: "RESULT", step: "read" }] }
+  ];
+  const h = runner(config);
+  const snapshot = (bindingKey, replySequence) => ({ status: "ANSWERED", bindingKey, observedAt: 1000,
+    replyId: `answer-${replySequence}`, replySequence, proof: "Visible completed reply" });
+  const armed = h.run("observe", { step: "read", revision: 1, confirmed: true,
+    observation: snapshot(h.run("view").steps[0].physicalKey, 1), output: { text: "Candidate answer" } });
+  if (observeWhen === "NEXT_COMPLETED") {
+    assert.equal(armed.accepted, false);
+    assert.throws(() => h.run("result", { observationTicket: armed.observationTicket, outcome: "SUCCESS", proof: "Too early", confirmed: true }));
+    assert.equal(h.run("observed", { observationTicket: armed.observationTicket, confirmed: true,
+      observation: snapshot(armed.observationTicket, 1) }).accepted, false);
+    h.run("observed", { observationTicket: armed.observationTicket, confirmed: true,
+      observation: snapshot(armed.observationTicket, 2), output: { text: "Candidate answer" } });
+  }
+  const pending = h.run("view");
+  assert.equal(pending.steps[0].status, "APPROVAL");
+  assert.deepEqual(pending.ready, []);
+  assert.deepEqual(pending.metrics, { reserved: 0, confirmed: 0, observed: 1, unknown: 0 });
+  for (const key of ["ticket", "sentAt", "delivery"]) assert.equal(pending.steps[0][key], undefined);
+  assert.throws(() => h.run("begin", { ticket: armed.observationTicket, confirmed: true }), /veraltet/);
+  assert.throws(() => h.run("observed", { observationTicket: armed.observationTicket, confirmed: true,
+    observation: snapshot(armed.observationTicket, 3) }), /veraltet/);
+  assert.throws(() => h.run("result", { observationTicket: armed.observationTicket, outcome: "SUCCESS", proof: "Unconfirmed", confirmed: false }), /Bestätigung/);
+  assert.throws(() => h.run("result", { observationTicket: armed.observationTicket + "stale", outcome: "SUCCESS", proof: "Wrong reply", confirmed: true }), /veraltet/);
+  h.run("result", { observationTicket: armed.observationTicket, outcome: "SUCCESS", proof: "Explicit completion approval", confirmed: true });
+  assert.deepEqual(h.run("view").ready, ["follow"]);
+  assert.equal(h.snapshot().pipelines[0].agents.author.used, 0);
+  assert.equal(h.run("view").metrics.observed, 1);
+  const next = h.run("reserve", { step: "follow", revision: 1, confirmed: true });
+  assert.match(next.draft.text, /Candidate answer/);
 });

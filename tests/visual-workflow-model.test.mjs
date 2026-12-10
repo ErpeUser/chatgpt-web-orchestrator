@@ -1,6 +1,7 @@
+import Core from "../orchestrator/core.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyNodeMoves, changeConnection, copyGroup, countAgents, displayStatus, insertOnConnection, moveToGroup, placeSteps, removeSteps, withTemplateSource } from "../orchestrator/visual-workflow-model.mjs";
+import { applyNodeMoves, changeConnection, copyGroup, countAgents, nullableNumber, displayStatus, insertOnConnection, moveToGroup, placeSteps, removeSteps, withTemplateSource } from "../orchestrator/visual-workflow-model.mjs";
 
 const plan = {
   steps: [
@@ -172,4 +173,48 @@ test("agent overview counts each configured chat once with observed activity bef
   assert.deepEqual(counts, { active: 1, blocked: 1, unknown: 1, waiting: 2, done: 1 });
   assert.equal(Object.values(counts).reduce((sum, count) => sum + count, 0), agents.length);
   assert.deepEqual(countAgents([], rows, now), { active: 0, blocked: 0, unknown: 0, waiting: 0, done: 0 });
+});
+
+
+test("existing numeric editors and group copies preserve intentional unlimited limits", () => {
+  assert.equal(nullableNumber(""), null);
+  assert.equal(nullableNumber(null), null);
+  assert.equal(nullableNumber("40"), 40);
+  assert.equal(nullableNumber("0"), 0, "invalid zero remains visible to shared validation");
+  const unlimited = { ...plan, id: "source", repeat: null, concurrency: null,
+    groupLimits: { review: null }, groupRepeats: { review: null },
+    steps: plan.steps.map(step => ({ ...step, repeat: null })) };
+  let sequence = 0;
+  const copied = copyGroup(unlimited, unlimited, "review", { createId: () => `copy-${++sequence}` });
+  assert.equal(copied.plan.repeat, null);
+  assert.equal(copied.plan.concurrency, null);
+  assert.equal(copied.plan.groupLimits[copied.group], null);
+  assert.equal(copied.plan.groupRepeats[copied.group], null);
+  assert.ok(copied.plan.steps.slice(-2).every(step => step.repeat === null));
+});
+
+
+test("editing numeric form data and copying the graph round-trips nullable limits through real plan validation", () => {
+  const config = { id: "editor", repeat: null, concurrency: null,
+    agents: [{ id: "chat", url: "https://chatgpt.com/c/editor" }],
+    groupRepeats: { loop: null }, groupLimits: { loop: null },
+    steps: [{ id: "work", agent: "chat", group: "loop", prompt: "Work", repeat: null }] };
+  let state = Core.apply(undefined, { type: "pipeline/add", plan: config, confirmed: true }).state;
+  const normalized = state.pipelines[0].plan;
+  const form = new FormData();
+  for (const key of ["budget", "repeat", "concurrency"]) form.set(key, "");
+  const edited = { ...normalized, concurrency: nullableNumber(form.get("concurrency")),
+    agents: normalized.agents.map(agent => ({ ...agent, budget: nullableNumber(form.get("budget")) })),
+    steps: normalized.steps.map(step => ({ ...step, title: "Edited title", repeat: nullableNumber(form.get("repeat")) })) };
+  const copied = copyGroup(edited, edited, "loop", { createId: () => "copy" }).plan;
+  state = Core.apply(state, { type: "pipeline/update", pipelineId: "editor", revision: 1, plan: copied, confirmed: true }).state;
+  const { backup } = Core.apply(state, { type: "pipeline/export", pipelineId: "editor" });
+  const restored = Core.apply(undefined, { type: "pipeline/restore", backup: JSON.parse(JSON.stringify(backup)), confirmed: true }).state.pipelines[0].plan;
+  assert.equal(restored.agents[0].budget, null);
+  assert.equal(restored.concurrency, null);
+  assert.equal(restored.repeat, null);
+  assert.equal(restored.steps[0].repeat, null);
+  assert.equal(restored.steps[0].title, "Edited title");
+  assert.equal(restored.groupRepeats[restored.steps[1].group], null);
+  assert.equal(restored.groupLimits[restored.steps[1].group], null);
 });

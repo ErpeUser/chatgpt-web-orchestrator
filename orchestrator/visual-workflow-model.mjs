@@ -4,6 +4,7 @@ export const nodeSize = { width: 220, height: 104 };
 export const stepName = step => step?.title || step?.prompt?.split("\n")[0]?.slice(0, 100) || "Aufgabe offen";
 export const identifier = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 export const observationFreshness = 15000;
+export const nullableNumber = value => value == null || String(value).trim() === "" ? null : Number(value);
 
 const statusNames = {
   READY: "Bereit", WAITING: "Wartet", PAUSED: "Pausiert", STOPPED: "Gestoppt",
@@ -108,10 +109,10 @@ export function copyGroup(plan, origin, group, { agentMap = {}, createId = () =>
     const values = { ...plan[key] };
     for (const [source, target] of groups) {
       const value = origin[key]?.[source];
-      if (value == null) continue;
+      if (value === undefined) continue;
       if (key === "groupParents") { if (groups.has(value)) values[target] = groups.get(value); }
       else if (key === "groupRepeatWhile") values[target] = { ...value, step: ids.get(value.step) };
-      else values[target] = typeof value === "object" ? { ...value } : value;
+      else values[target] = value && typeof value === "object" ? { ...value } : value;
     }
     if (Object.keys(values).length) updated[key] = values;
   }

@@ -7,8 +7,10 @@
 })(globalThis, (Preferences, Lifecycle) => {
   "use strict";
 
+  const rootGroup = "$workflow";
+  const historyLimit = 200;
   const identifier = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
-  const active = new Set(["RESERVED", "SUBMITTING", "UNKNOWN", "WORKING", "APPROVAL", "BLOCKED"]);
+  const active = new Set(["RESERVED", "SUBMITTING", "UNKNOWN", "WORKING", "APPROVAL", "BLOCKED", "OBSERVING"]);
   const terminal = new Set(["SUCCESS", "FAILURE"]);
   const bootstrapStates = new Set(["RESERVED", "SUBMITTING", "UNKNOWN", "SENT"]);
   const pendingBootstrap = agent => bootstrapStates.has(agent?.bootstrap?.status);
@@ -95,9 +97,16 @@
   }
 
   function repeatCount(raw = 1) {
-    need(positive(raw) && raw <= 32, "Ein Arbeitszyklus braucht eine Wiederholungsgrenze zwischen 1 und 32.");
+    need(raw === null || positive(raw), "Ein Arbeitszyklus braucht eine positive Wiederholungsgrenze oder ausdrücklich null.");
     return raw;
   }
+
+  const repeats = limit => limit === null || limit > 1;
+  const belowLimit = (used, limit) => limit === null || used < limit;
+  const withinLimit = (used, limit) => limit === null || used <= limit;
+  const limitWithin = (next, previous) => previous === null || (next !== null && next <= previous);
+  const stepRepeat = step => step.repeat === undefined ? 1 : step.repeat;
+  const hasBudget = (pipeline, agentId) => belowLimit(value(pipeline.agents, agentId).used, lookup(pipeline.plan.agents, agentId).budget);
 
   function promptSource(entry) {
     need(entry && typeof entry === "object", "Ungültige Prompt-Quelle.");
@@ -175,22 +184,19 @@
     need(config && typeof config === "object" && !Array.isArray(config), "Ein Ablaufplan ist erforderlich.");
     const projectUrl = config.projectUrl ?? null;
     if (projectUrl != null) at("projectUrl", () => chatId("https://chatgpt.com/c/workflow-validation", projectUrl), "INVALID_TARGET");
-    const concurrency = config.concurrency ?? 1;
-    need(positive(concurrency), "Die Parallelität braucht eine positive Ganzzahl.", "INVALID_PLAN", "concurrency");
+    const concurrency = config.concurrency ?? null;
+    need(concurrency === null || positive(concurrency), "Die Parallelität braucht eine positive Ganzzahl oder null.", "INVALID_PLAN", "concurrency");
     const previous = state.pipelines?.find(pipeline => pipeline.plan.id === config.id)?.plan;
     const agents = at("agents", () => list(config.agents).map((entry, index) => at(`agents[${index}]`, () => {
-      need(entry && typeof entry === "object" && positive(entry.budget), "Ein positives, genehmigtes Agentenbudget ist erforderlich.");
+      need(entry && typeof entry === "object" && (entry.budget == null || positive(entry.budget)), "Ein positives, genehmigtes Agentenbudget oder null ist erforderlich.");
       return {
         id: id(entry.id), name: info(entry.name ?? entry.id, 100),
         ...targetBinding(entry, projectUrl, chatId, previous && lookup(previous.agents, entry.id), `agents[${index}]`),
-        budget: entry.budget, ...(entry.execution != null && { execution: executionMode(entry.execution, `agents[${index}].execution`) }),
+        budget: entry.budget ?? null, ...(entry.execution != null && { execution: executionMode(entry.execution, `agents[${index}].execution`) }),
         permissions: unique(list(entry.permissions).map(id)), preferences: preferenceLayer(entry.preferences, `agents[${index}].preferences`)
       };
     })));
-    at("agents", () => {
-      unique(agents.map(agent => agent.id));
-      unique(agents.flatMap(agent => agent.chatId ? [agent.chatId] : []));
-    });
+    at("agents", () => unique(agents.map(agent => agent.id)));
     const templates = at("templates", () => Object.fromEntries(Object.entries(config.templates ?? {}).map(([key, text]) => [id(key), info(text, 12000)])));
     const groupParents = at("groupParents", () => Object.fromEntries(Object.entries(config.groupParents ?? {}).map(([group, parent]) => [id(group), id(parent)])));
     const steps = at("steps", () => list(config.steps).map((entry, index) => at(`steps[${index}]`, () => {
@@ -218,7 +224,7 @@
         ...(entry.execution != null && { execution: executionMode(entry.execution, `steps[${index}].execution`) }),
         ...(entry.join != null && { join }),
         ...(entry.priority != null && { priority }),
-        ...(entry.repeat != null && { repeat: repeatCount(entry.repeat) }),
+        ...(entry.repeat !== undefined && { repeat: repeatCount(entry.repeat) }),
         ...(entry.repeatWhile != null && { repeatWhile: info(entry.repeatWhile, 120) }),
         ...(entry.title != null && { title: info(entry.title, 160) }),
         ...(entry.prompt != null && { prompt: info(entry.prompt, 12000) }),
@@ -243,12 +249,12 @@
     const groupValues = (field, normalizeValue) => at(field, () => Object.fromEntries(Object.entries(config[field] ?? {}).map(([group, raw]) => {
       need(groupExists(group), "Unbekannte Gruppe.");
       return [id(group), normalizeValue(raw, group)];
-    }).filter(([, value]) => value != null)));
+    }).filter(([, value]) => value !== undefined)));
     const groupRepeats = groupValues("groupRepeats", repeatCount);
     const groupPreferences = groupValues("groupPreferences", (raw, group) => preferenceLayer(raw, "groupPreferences." + group));
     const groupExecution = groupValues("groupExecution", (raw, group) => executionMode(raw, "groupExecution." + group));
     const groupRepeatWhile = groupValues("groupRepeatWhile", (rule, group) => {
-      need(positive(value(groupRepeats, group)) && descendants.get(rule?.step)?.includes(group), "Ungültige Gruppen-Wiederholungsbedingung.");
+      need((value(groupRepeats, group) === null || positive(value(groupRepeats, group))) && descendants.get(rule?.step)?.includes(group), "Ungültige Gruppen-Wiederholungsbedingung.");
       return { step: id(rule.step), equals: info(rule.equals, 120) };
     });
     const visited = new Map();
@@ -272,7 +278,7 @@
         need(previous, "Unbekannte Abhängigkeit oder Prompt-Quelle.", "UNKNOWN_DEPENDENCY", path + (inputs.includes(input) ? ".promptSources" : ".needs"));
         validateStep(previous);
         for (const group of descendants.get(input)) {
-          if (value(groupRepeats, group) > 1 && !descendants.get(step.id).includes(group)) {
+          if (repeats(value(groupRepeats, group)) && !descendants.get(step.id).includes(group)) {
             steps.filter(member => descendants.get(member.id).includes(group)).forEach(validateStep);
           }
         }
@@ -281,12 +287,17 @@
     }
     steps.forEach(validateStep);
     const groupLimits = groupValues("groupLimits", limit => {
-      need(positive(limit), "Ungültige Gruppenparallelität.");
+      need(limit === null || positive(limit), "Ungültige Gruppenparallelität.");
       return limit;
     });
     const plan = {
       id: id(config.id), name: info(config.name ?? config.id, 100), projectUrl, concurrency, groupLimits, agents, steps,
       templates, groupParents, groupRepeats, groupPreferences, groupRepeatWhile, groupExecution,
+      ...(config.repeat !== undefined && { repeat: repeatCount(config.repeat) }),
+      ...(config.repeatWhile != null && { repeatWhile: at("repeatWhile", () => {
+        need(stepsById.has(config.repeatWhile.step), "Ungültige Workflow-Wiederholungsbedingung.");
+        return { step: id(config.repeatWhile.step), equals: info(config.repeatWhile.equals, 120) };
+      }) }),
       ...(config.execution != null && { execution: executionMode(config.execution) }),
       ...(config.variables != null && { variables: variables(config.variables) }),
       preferences: preferenceLayer(config.preferences), lockedPreferences: preferenceLayer(config.lockedPreferences, "lockedPreferences"),
@@ -311,6 +322,7 @@
       pipeline.plan = normalize(pipeline.plan, chatId, state);
       pipeline.history = (pipeline.history ?? []).map(plan => normalize(plan, chatId));
       if (pipeline.pending) pipeline.pending.plan = normalize(pipeline.pending.plan, chatId, state);
+      compactHistory(pipeline);
     }
   }
 
@@ -328,19 +340,146 @@
     }
   }
 
+  const unsent = run => run.status === "RESERVED" && run.startedAt == null && run.sentAt == null;
+  const suspended = run => run.suspended === true && unsent(run);
+
   function liveRuns(pipeline) {
-    return pipeline.plan.steps.filter(step => active.has(current(pipeline, step.id).status));
+    return pipeline.plan.steps.filter(step => active.has(current(pipeline, step.id).status) && !suspended(current(pipeline, step.id)));
+  }
+
+  const nativeIdentity = binding => ["tabId", "documentId", "visitId"].map(key => binding?.[key] ?? null);
+  // Missing components do not establish independence; authorization must read back every known component.
+  const compatibleIdentity = (before, after, required = false) => before.every((part, index) =>
+    part === null || (!required && after[index] === null) || part === after[index]);
+
+  function conflictingResource(before, after) {
+    if (before === after) return true;
+    if (!before.startsWith('["DOCUMENT",') || !after.startsWith('["DOCUMENT",')) return false;
+    return compatibleIdentity(JSON.parse(before).slice(1), JSON.parse(after).slice(1));
+  }
+
+  function physicalKey(pipeline, agent) {
+    if (agent.chatId) return JSON.stringify(["CHAT", agent.chatId]);
+    const binding = agent.binding;
+    if (binding?.documentId || binding?.visitId) return JSON.stringify(["DOCUMENT", ...nativeIdentity(binding)]);
+    return JSON.stringify(["NEW", pipeline.plan.id, agent.id]);
+  }
+
+  function physicalResources(pipeline, agent) {
+    const keys = [physicalKey(pipeline, agent)];
+    // Keep the observed document claimed when a new chat receives its durable URL.
+    if (agent.chatId && (agent.binding?.documentId || agent.binding?.visitId)) keys.push(physicalKey(pipeline, { ...agent, chatId: undefined }));
+    return keys;
+  }
+
+  function resources(pipeline, step) {
+    return [...(step.action === "SEND" ? physicalResources(pipeline, lookup(pipeline.plan.agents, step.agent)) : []), ...step.resources];
+  }
+
+  function claims(pipelines) {
+    return pipelines.flatMap(pipeline => [
+      ...liveRuns(pipeline).map(step => ({
+        ticket: current(pipeline, step.id).ticket ?? current(pipeline, step.id).observationTicket, resources: resources(pipeline, step)
+      })),
+      ...Object.entries(pipeline.agents).flatMap(([agentId, agent]) => pendingBootstrap(agent) ? [{
+        ticket: agent.bootstrap.ticket,
+        resources: agent.bootstrap.destination ? physicalResources(pipeline, { id: agentId, ...agent.bootstrap.destination }) :
+          [JSON.stringify(["HANDOFF", pipeline.plan.id, agentId, agent.bootstrap.generation])]
+      }] : [])
+    ]);
+  }
+
+  function resourcesAvailable(state, needed, ticket) {
+    return !claims(state.pipelines ?? []).some(claim => claim.ticket !== ticket &&
+      claim.resources.some(key => needed.some(other => conflictingResource(key, other))));
+  }
+
+  function ownsSend(state, pipeline, step, run) {
+    return !suspended(run) && resourcesAvailable(state, resources(pipeline, step), run.ticket);
+  }
+
+  function destinationBinding(pipeline, agentId, raw, chatId, completed = false) {
+    const source = lookup(pipeline.plan.agents, agentId);
+    const projectUrl = source?.target.projectUrl ?? pipeline.plan.projectUrl;
+    const url = raw?.conversationUrl;
+    const durable = typeof url === "string" && url.includes("/c/");
+    if (url != null && !durable) need(projectUrl ? [projectUrl, projectUrl.replace(/\/project$/, "")].includes(url) :
+      ["https://chatgpt.com", "https://chatgpt.com/"].includes(url), "Ungültiges Chatwechsel-Ziel.");
+    const { binding, chatId: identity } = targetBinding({ target: { kind: "NEW" }, binding: {
+      ...(durable && { url }), ...Object.fromEntries(["tabId", "documentId", "visitId"]
+        .filter(key => raw?.[key] != null).map(key => [key, raw[key]]))
+    } }, projectUrl, chatId, null, "destination");
+    if (!binding) return undefined;
+    need(completed || !identity || identity !== source?.chatId, "Der Ersatzchat braucht eine neue Chatidentität.");
+    return { binding, ...(identity && { chatId: identity }), ...(!durable && url != null && { documentUrl: url }) };
+  }
+
+  function claimDestination(state, pipeline, agentId, raw, chatId) {
+    const bootstrap = value(pipeline.agents, agentId).bootstrap;
+    const before = bootstrap.destination;
+    if (!raw || !["conversationUrl", "tabId", "documentId", "visitId"].some(key => raw[key] != null)) return before;
+    const next = destinationBinding(pipeline, agentId, { ...before?.binding,
+      conversationUrl: before?.binding.url ?? before?.documentUrl,
+      ...Object.fromEntries(["conversationUrl", "tabId", "documentId", "visitId"].filter(key => raw[key] != null).map(key => [key, raw[key]])) }, chatId);
+    need(!before?.chatId || next?.chatId === before.chatId, "Das beobachtete Chatwechsel-Ziel ist veraltet.");
+    need(compatibleIdentity(nativeIdentity(before?.binding), nativeIdentity(raw)), "Das Chatwechsel-Dokument oder sein Besuch ist veraltet.");
+    if (next) need(resourcesAvailable(state, physicalResources(pipeline, { id: agentId, ...next }), bootstrap.ticket),
+      "Der Zielchat des Chatwechsels ist bereits reserviert.");
+    return next;
+  }
+
+  function canSendBootstrap(state, pipeline, agentId, observed) {
+    const bootstrap = value(pipeline.agents, agentId)?.bootstrap;
+    const destination = bootstrap?.destination;
+    const binding = destination?.binding;
+    if (!binding || bootstrap.status !== "SUBMITTING") return false;
+    const matches = destination.chatId ? binding.url === observed?.conversationUrl :
+      Number.isSafeInteger(binding.tabId) && Boolean(binding.documentId) && binding.tabId === observed?.tabId &&
+      binding.documentId === observed?.documentId && destination.documentUrl === observed?.conversationUrl;
+    return matches && compatibleIdentity(nativeIdentity(binding), nativeIdentity(observed), true) &&
+      resourcesAvailable(state, physicalResources(pipeline, { id: agentId, ...destination }), bootstrap.ticket);
+  }
+
+  function capacityReason(pipeline, step, inProgress = liveRuns(pipeline)) {
+    const capacity = inProgress.filter(other => !["BLOCKED", "APPROVAL"].includes(current(pipeline, other.id).status));
+    if (!belowLimit(capacity.length, pipeline.plan.concurrency)) return "Projektparallelität ausgeschöpft.";
+    if (ancestry(pipeline.plan, step.group).some(group => !belowLimit(
+      capacity.filter(other => ancestry(pipeline.plan, other.group).includes(group)).length,
+      value(pipeline.plan.groupLimits, group) ?? null))) return "Gruppenparallelität ausgeschöpft.";
+    return "";
+  }
+
+  function refreshClaims(state, pipeline) {
+    for (const step of pipeline.plan.steps) {
+      const run = current(pipeline, step.id);
+      if (!unsent(run)) continue;
+      if (!maySend(pipeline, step)) run.suspended = true;
+      else if (suspended(run) && !capacityReason(pipeline, step) && reservationRevision(pipeline, step, run) && currentInputs(state, pipeline, step, run) &&
+        resourcesAvailable(state, resources(pipeline, step), run.ticket)) delete run.suspended;
+    }
+  }
+
+  function cancelObservations(pipeline, matches = () => true) {
+    for (const step of pipeline.plan.steps) {
+      const run = current(pipeline, step.id);
+      if (run.status !== "OBSERVING" || !matches(step)) continue;
+      run.status = "WAITING";
+      archiveRun(pipeline, step);
+    }
+  }
+
+  function pauseAll(state) {
+    for (const pipeline of state.pipelines ?? []) {
+      if (pipeline.status !== "STOPPED") pipeline.status = "PAUSED";
+      refreshClaims(state, pipeline);
+      cancelObservations(pipeline);
+    }
   }
 
   function routeAvailable(state, plans, except) {
     const occupied = new Set(state.projects.flatMap(project => project.roles.flatMap(role => [
       ...(role.conversation_url ? [role.conversation_url.split("/").at(-1)] : []), ...role.retired
     ])));
-    for (const pipeline of state.pipelines ?? []) {
-      if (pipeline === except) continue;
-      for (const agent of pipeline.plan.agents) if (agent.chatId) occupied.add(agent.chatId);
-      for (const chat of pipeline.retired) occupied.add(chat);
-    }
     need(plans.agents.every(agent => !agent.chatId || (!occupied.has(agent.chatId) && !except?.retired.includes(agent.chatId))),
       "Dieser Chat ist bereits gebunden oder wurde abgelöst.");
   }
@@ -351,7 +490,10 @@
 
   const iteration = (pipeline, step) => value(pipeline.iterations ?? {}, step.id) ?? 1;
   const cycle = (pipeline, group) => value(pipeline.cycles ?? {}, group) ?? 1;
-  const repeatLimit = (pipeline, group) => value(pipeline.plan.groupRepeats ?? {}, group) ?? 1;
+  const repeatLimit = (pipeline, group) => group === rootGroup ? stepRepeat(pipeline.plan) : repeatCount(value(pipeline.plan.groupRepeats ?? {}, group));
+  const cycleKey = key => key === rootGroup ? key : id(key);
+  const scopeGroups = (pipeline, step) => [...ancestry(pipeline.plan, step.group),
+    ...(repeats(stepRepeat(pipeline.plan)) || cycle(pipeline, rootGroup) > 1 ? [rootGroup] : [])];
   const groupPaused = (pipeline, step) => ancestry(pipeline.plan, step.group).some(group => value(pipeline.groups, group));
   const pendingFor = (pipeline, step) => !pipeline.pending?.issue && pipeline.pending?.blocked.includes(step.id) &&
     !(current(pipeline, step.id).checkpoint && pipeline.pending.active.includes(step.id));
@@ -360,16 +502,16 @@
     return pendingBootstrap(agent) && agent.bootstrap.step === step.id;
   };
   const hasSendBinding = (pipeline, step) => step?.action === "SEND" && Boolean(lookup(pipeline.plan.agents, step.agent)?.chatId);
-  const maySend = (pipeline, step) => hasSendBinding(pipeline, step) &&
-    pipeline.status === "READY" && !groupPaused(pipeline, step) &&
+  const mayAct = (pipeline, step) => pipeline.status === "READY" && !groupPaused(pipeline, step) &&
     value(pipeline.agents, step.agent).status === "READY" && !pendingBootstrap(value(pipeline.agents, step.agent)) && !pendingFor(pipeline, step);
+  const maySend = (pipeline, step) => hasSendBinding(pipeline, step) && mayAct(pipeline, step);
 
   function scope(pipeline, step) {
-    const groups = ancestry(pipeline.plan, step.group);
+    const groups = scopeGroups(pipeline, step);
     return {
       key: JSON.stringify([pipeline.plan.id, step.id, groups.map(group => [group, cycle(pipeline, group)]), iteration(pipeline, step)]),
-      scoped: (step.repeat ?? 1) > 1 || iteration(pipeline, step) > 1 ||
-        groups.some(group => repeatLimit(pipeline, group) > 1 || cycle(pipeline, group) > 1)
+      scoped: repeats(stepRepeat(step)) || iteration(pipeline, step) > 1 ||
+        groups.some(group => repeats(repeatLimit(pipeline, group)) || cycle(pipeline, group) > 1)
     };
   }
 
@@ -427,7 +569,7 @@
         else if (output?.text) parts.push({ text: output.text });
         else if (!Object.keys(output?.variables ?? {}).length) return { reason: "Der bestätigten Prompt-Quelle fehlt ein verwendbares Ergebnis." };
         for (const [key, item] of Object.entries(output.variables ?? {})) put(values, source.step + "." + key, item);
-        versions.push(["RESULT", producer.ticket]);
+        versions.push(["RESULT", producer.ticket ?? producer.observationTicket]);
       }
     }
     let missing;
@@ -445,7 +587,7 @@
     const statuses = new Map();
     const groups = new Map(pipeline.plan.steps.map(step => [step.id, ancestry(pipeline.plan, step.group)]));
     function linkStatus(step, edge) {
-      if (groups.get(edge.step).some(group => repeatLimit(pipeline, group) > 1 && !groups.get(step.id).includes(group) &&
+      if (groups.get(edge.step).some(group => repeats(repeatLimit(pipeline, group)) && !groups.get(step.id).includes(group) &&
           !value(pipeline.closedGroups ?? {}, group))) return "WAITING";
       const status = dependencyStatus(lookup(pipeline.plan.steps, edge.step));
       if (status === "SKIPPED") return "SKIPPED";
@@ -474,8 +616,6 @@
 
   function inspect(state, pipeline, now) {
     const inProgress = liveRuns(pipeline);
-    const capacity = inProgress.filter(step => !["BLOCKED", "APPROVAL"].includes(current(pipeline, step.id).status));
-    const occupied = new Set(state.pipelines.flatMap(other => liveRuns(other).flatMap(step => step.resources)));
     const { dependencyStatus, linkStatus } = dependencyStates(pipeline);
     const steps = pipeline.plan.steps.map(step => {
       const run = current(pipeline, step.id);
@@ -485,62 +625,97 @@
       const events = [...(eventScope.scoped ? [] : pipeline.events),
         ...(eventState?.key === eventScope.key ? eventState.events : [])];
       const groups = ancestry(pipeline.plan, step.group);
-      const selectedCycle = groups.find(group => repeatLimit(pipeline, group) > 1) ?? step.group;
+      const selectedCycle = groups.find(group => repeats(repeatLimit(pipeline, group))) ??
+        (repeats(stepRepeat(pipeline.plan)) ? rootGroup : step.group);
       const settings = expected(state, pipeline, step);
-      const row = { ...run, id: step.id, agent: step.agent, group: step.group, cycle: cycle(pipeline, selectedCycle),
+      const row = { ...run, id: step.id, agent: step.agent, action: step.action, group: step.group, cycle: cycle(pipeline, selectedCycle),
+        physicalKey: physicalKey(pipeline, lookup(pipeline.plan.agents, step.agent)),
         iteration: iteration(pipeline, step), eventScope: eventScope.key, expected: settings, execution: settings.execution,
-        repeatStop: run.repeatStop ?? groups.map(group => repeatMessages[value(pipeline.closedGroups ?? {}, group)]).find(Boolean),
+        repeatStop: run.repeatStop ?? scopeGroups(pipeline, step).map(group => repeatMessages[value(pipeline.closedGroups ?? {}, group)]).find(Boolean),
         missingEvents: step.events.filter(event => !events.includes(event)),
         dependencies: step.needs.map(edge => ({ ...edge, status: linkStatus(step, edge) })),
         liveObservation: run.generation === agent.generation && run.observedAt <= now && now - run.observedAt <= 15000 ? run.technical : "UNKNOWN"
       };
-      if (run.status !== "WAITING") return row;
+      if (run.status !== "WAITING" && !suspended(run)) return row;
       const dependency = dependencyStatus(step);
+      const capacity = capacityReason(pipeline, step, inProgress);
       if (dependency === "SKIPPED") return { ...row, status: "SKIPPED", reason: "Abhängigkeitsbedingung nicht eingetreten." };
       let reason = "";
       if (pendingFor(pipeline, step)) reason = "Wartet auf eine bestätigte Planänderung.";
       else if (pendingBootstrap(agent)) reason = "Wartet auf die Klärung des vorbereiteten Chatwechsels.";
-      else if (step.action === "OBSERVE") reason = "Die Beobachtung ist noch nicht verfügbar.";
-      else if (!lookup(pipeline.plan.agents, step.agent).chatId) reason = "Die Chatbindung steht noch aus.";
-      else if (!maySend(pipeline, step)) reason = "Pausiert oder gestoppt.";
+      else if (step.action === "SEND" ? !hasSendBinding(pipeline, step) :
+        JSON.parse(row.physicalKey)[0] === "NEW") reason = "Die Chatbindung steht noch aus.";
+      else if (!mayAct(pipeline, step)) reason = "Pausiert oder gestoppt.";
       else if (dependency === "WAITING") reason = "Wartet auf vorherige Ergebnisse.";
       else if (row.missingEvents.length) reason = "Wartet auf bestätigtes Ereignis.";
-      else if (agent.used >= lookup(pipeline.plan.agents, step.agent).budget) reason = "Agentenbudget ausgeschöpft.";
+      else if (step.action === "SEND" && !suspended(run) && !hasBudget(pipeline, step.agent)) reason = "Agentenbudget ausgeschöpft.";
       else if (run.retryAt > now) reason = "Wartet auf das Ende der Wiederholungsfrist.";
-      else if (inProgress.some(other => other.agent === step.agent)) reason = "Ein früherer Vorgang im Chat ist offen.";
-      else if (capacity.length >= pipeline.plan.concurrency) reason = "Projektparallelität ausgeschöpft.";
-      else if (groups.some(group => capacity.filter(other => ancestry(pipeline.plan, other.group).includes(group)).length >=
-        (value(pipeline.plan.groupLimits, group) ?? Infinity))) reason = "Gruppenparallelität ausgeschöpft.";
-      else if (step.resources.some(resource => occupied.has(resource))) reason = "Eine benötigte Ressource ist bereits reserviert.";
+      else if (step.action === "SEND" && inProgress.some(other => other.action === "SEND" && other.agent === step.agent)) reason = "Ein früherer Vorgang im Chat ist offen.";
+      else if (capacity) reason = capacity;
+      else if (!resourcesAvailable(state, resources(pipeline, step), run.ticket)) reason = "Der Chat oder eine benötigte Ressource ist bereits reserviert.";
+      else if (suspended(run) && (!reservationRevision(pipeline, step, run) || !currentInputs(state, pipeline, step, run)))
+        reason = "Die pausierte Reservierung ist veraltet.";
       else reason = promptInputs(state, pipeline, step).reason ?? "";
       return { ...row, reason, status: reason ? "WAITING" : "READY" };
     });
-    const recorded = [...Object.values(pipeline.runs), ...(pipeline.archived ?? [])];
     const metrics = {
       reserved: Object.values(pipeline.agents).reduce((total, agent) => total + agent.used, 0),
-      confirmed: recorded.filter(run => Number.isSafeInteger(run.sentAt)).length,
-      unknown: recorded.filter(run => run.status === "UNKNOWN").length
+      confirmed: consumption(pipeline).confirmed, observed: pipeline.observedCount ?? 0,
+      unknown: recordedRuns(pipeline).filter(run => run.status === "UNKNOWN").length
     };
     const priorities = new Map(pipeline.plan.steps.map(step => [step.id, step.priority ?? 0]));
     return {
-      config: pipeline.plan, revision: pipeline.revision, steps, metrics,
-      budgetRemaining: pipeline.plan.agents.reduce((total, agent) => total + agent.budget - value(pipeline.agents, agent.id).used, 0),
+      config: pipeline.plan, revision: pipeline.revision, steps, metrics, workflowCycle: cycle(pipeline, rootGroup),
+      budgetRemaining: pipeline.plan.agents.some(agent => agent.budget === null) ? null :
+        pipeline.plan.agents.reduce((total, agent) => total + agent.budget - value(pipeline.agents, agent.id).used, 0),
       pending: pipeline.pending && { active: pipeline.pending.active, issue: pipeline.pending.issue },
-      ready: steps.filter(step => step.status === "READY").map(step => step.id).sort((a, b) => priorities.get(b) - priorities.get(a))
+      ready: steps.filter(step => step.status === "READY" && step.action === "SEND").map(step => step.id).sort((a, b) => priorities.get(b) - priorities.get(a)),
+      observeReady: steps.filter(step => step.status === "READY" && step.action === "OBSERVE").map(step => step.id)
     };
   }
 
+  function recordedRuns(pipeline) {
+    return [...Object.values(pipeline.runs ?? {}), ...(pipeline.archived ?? []),
+      ...Object.values(pipeline.agents ?? {}).flatMap(agent => agent.bootstrap ? [agent.bootstrap] : [])];
+  }
+
   function consumption(pipeline) {
-    return pipeline.consumption ??= {
+    const ledger = pipeline.consumption ??= {
       before: Object.fromEntries(Object.entries(pipeline.agents).map(([agent, run]) => [agent, run.used])),
       reservations: []
     };
+    ledger.through ??= pipeline.sequence - ledger.reservations.length;
+    ledger.confirmed ??= recordedRuns(pipeline).filter(run => Number.isSafeInteger(run.sentAt)).length;
+    return ledger;
+  }
+
+  function technicalReceipt(run) {
+    const receipt = {};
+    for (const field of ["status", "ticket", "attempts", "generation", "reservedAt", "sentAt", "finishedAt", "retryAt",
+      "scope", "adoptedScope", "checkpoint", "repeatStop", "owner", "selected", "step", "agent",
+      "observationTicket", "baselineReplySequence", "baselineReplyId", "replySequence", "replyId"]) {
+      if (run[field] != null) receipt[field] = run[field];
+    }
+    if (run.delivery) receipt.delivery = run.sentAt == null ? "NOT_SENT" : "SENT";
+    if (run.proof) receipt.proof = "CONFIRMED";
+    return receipt;
+  }
+
+  function compactHistory(pipeline) {
+    const ledger = consumption(pipeline);
+    const excess = Math.max(0, ledger.reservations.length - historyLimit);
+    for (const agent of ledger.reservations.splice(0, excess)) {
+      put(ledger.before, agent, (value(ledger.before, agent) ?? 0) + 1);
+    }
+    ledger.through += excess;
+    if (pipeline.archived) pipeline.archived = pipeline.archived.slice(-historyLimit).map(technicalReceipt);
   }
 
   function consume(pipeline, agentId) {
     consumption(pipeline).reservations.push(agentId);
     value(pipeline.agents, agentId).used += 1;
     pipeline.sequence += 1;
+    compactHistory(pipeline);
   }
 
   function reserve(state, pipeline, stepId, now, owner) {
@@ -550,6 +725,10 @@
     const agent = value(pipeline.agents, step.agent);
     const before = current(pipeline, stepId);
     const inputs = promptInputs(state, pipeline, step);
+    if (suspended(before)) {
+      delete before.suspended;
+      return { ticket: before.ticket, draft: formatDraft(state, pipeline, step, before, inputs, reservationRevision(pipeline, step, before)) };
+    }
     consume(pipeline, step.agent);
     const ticket = JSON.stringify([pipeline.plan.id, pipeline.revision, stepId, agent.generation, binding.chatId, pipeline.sequence]);
     const run = {
@@ -561,6 +740,50 @@
     };
     put(pipeline.runs, stepId, run);
     return { ticket, draft: formatDraft(state, pipeline, step, run, inputs, pipeline.revision) };
+  }
+
+  function observeReply(pipeline, step, run, observation, output, now) {
+    need(run.status === "OBSERVING" && run.generation === value(pipeline.agents, step.agent).generation &&
+      run.scope === scope(pipeline, step).key && mayAct(pipeline, step) && observation?.bindingKey === run.observationTicket &&
+      JSON.parse(run.observationTicket)[4] === physicalKey(pipeline, lookup(pipeline.plan.agents, step.agent)),
+    "Die Antwortbeobachtung ist pausiert oder veraltet.");
+    watch(run, observation, now);
+    if (observation.status !== "ANSWERED") {
+      need(output == null, "Ergebnisse brauchen eine abgeschlossene Antwort.");
+      return false;
+    }
+    const replyId = info(observation.replyId, 256);
+    need(positive(observation.replySequence), "Eine stabile Antwortsequenz ist erforderlich.");
+    if (observation.replySequence <= run.baselineReplySequence || replyId === run.baselineReplyId) return false;
+    run.replyId = replyId;
+    run.replySequence = observation.replySequence;
+    if (output != null) run.output = outputFor(pipeline, step, output);
+    settle(run, step, now, step.completion === "APPROVAL" ? "APPROVAL" : "SUCCESS", info(observation.proof, 512), false);
+    put(pipeline.observationCursors ??= {}, step.id, { binding: JSON.parse(run.observationTicket)[4],
+      generation: run.generation, replyId, replySequence: run.replySequence, epoch: JSON.parse(run.observationTicket)[5] });
+    pipeline.observedCount = (pipeline.observedCount ?? 0) + 1;
+    return true;
+  }
+
+  function startObservation(state, pipeline, action, now) {
+    const step = lookup(pipeline.plan.steps, action.step);
+    need(step && inspect(state, pipeline, now).observeReady.includes(step.id), "Dieser Schritt ist nicht zur Beobachtung bereit.");
+    const physical = physicalKey(pipeline, lookup(pipeline.plan.agents, step.agent));
+    need(action.observation?.bindingKey === physical, "Die Beobachtung gehört zu einer anderen Chatbindung.");
+    const agent = value(pipeline.agents, step.agent);
+    const saved = value(pipeline.observationCursors ?? {}, step.id);
+    const cursor = saved?.binding === physical && saved.generation === agent.generation ? saved : null;
+    const existing = action.observation.status === "ANSWERED" && step.observeWhen === "NEXT_COMPLETED";
+    if (existing) need(positive(action.observation.replySequence) && info(action.observation.replyId, 256), "Eine stabile Antwortsequenz ist erforderlich.");
+    pipeline.observationSequence = (pipeline.observationSequence ?? 0) + 1;
+    const observationTicket = JSON.stringify([pipeline.plan.id, pipeline.revision, step.id, agent.generation, physical,
+      pipeline.observationSequence, "OBSERVE"]);
+    const run = { status: "OBSERVING", attempts: 0, generation: agent.generation, observationTicket, reservedAt: now,
+      scope: scope(pipeline, step).key, baselineReplySequence: Math.max(cursor?.replySequence ?? 0, existing ? action.observation.replySequence : 0),
+      ...((existing || cursor) && { baselineReplyId: existing ? action.observation.replyId : cursor.replyId }) };
+    put(pipeline.runs, step.id, run);
+    const accepted = observeReply(pipeline, step, run, { ...action.observation, bindingKey: observationTicket }, action.output, now);
+    return { observationTicket, accepted };
   }
 
   function formatDraft(state, pipeline, step, run, inputs, revision) {
@@ -590,7 +813,7 @@
   function reservedDrafts(state, pipeline) {
     return liveRuns(pipeline).flatMap(step => {
       const run = current(pipeline, step.id);
-      if (run.status !== "RESERVED" || run.startedAt != null || run.sentAt != null || !maySend(pipeline, step)) return [];
+      if (!unsent(run) || !maySend(pipeline, step) || !ownsSend(state, pipeline, step, run)) return [];
       const revision = reservationRevision(pipeline, step, run);
       const inputs = currentInputs(state, pipeline, step, run);
       return revision && inputs ? [{
@@ -623,9 +846,10 @@
     const instructionsChanged = plan.reference !== pipeline.plan.reference || !equal(plan.variables, pipeline.plan.variables);
     const preferencesChanged = !equal(pipeline.plan.preferences, plan.preferences) || !equal(pipeline.plan.lockedPreferences, plan.lockedPreferences);
     const executionFields = ({ preferences, title, priority, name, execution, ...rest } = {}) => rest;
-    const groupSettings = (candidate, step) => ancestry(candidate, step.group).map(group => [
-      group, value(candidate.groupRepeats ?? {}, group), value(candidate.groupRepeatWhile ?? {}, group)
-    ]);
+    const groupSettings = (candidate, step) => [
+      [rootGroup, stepRepeat(candidate), candidate.repeatWhile],
+      ...ancestry(candidate, step.group).map(group => [group, value(candidate.groupRepeats ?? {}, group), value(candidate.groupRepeatWhile ?? {}, group)])
+    ];
     const groupPreferences = (candidate, step) => ancestry(candidate, step.group)
       .map(group => value(candidate.groupPreferences ?? {}, group));
     const templateChanged = step => (step.promptSources ?? []).some(source => source.type === "TEMPLATE" &&
@@ -650,14 +874,13 @@
     }
     for (const agent of plan.agents) {
       const old = lookup(pipeline.plan.agents, agent.id);
-      if (old && agent.chatId !== old.chatId) {
+      if (old && physicalKey(pipeline, agent) !== physicalKey(pipeline, old)) {
         need(origin !== "AI" && value(pipeline.agents, agent.id)?.status === "PAUSED" &&
-          !pipeline.plan.agents.some(binding => binding.chatId && binding.id !== agent.id && binding.chatId === agent.chatId) &&
           !pipeline.plan.steps.some(step => step.agent === agent.id && (active.has(current(pipeline, step.id).status) ||
             (current(pipeline, step.id).status === "WAITING" && current(pipeline, step.id).checkpoint))),
         "Pausiere eine inaktive Chatbindung vor dem Ersatz. Nutze bei offener Arbeit einen bestätigten Checkpoint.");
       }
-      need(!value(pipeline.agents, agent.id) || agent.budget >= value(pipeline.agents, agent.id).used,
+      need(!value(pipeline.agents, agent.id) || withinLimit(value(pipeline.agents, agent.id).used, agent.budget),
         "Ein Budget darf bereits verbrauchte Zyklen nicht unterschreiten.");
     }
     if (origin === "AI") {
@@ -671,16 +894,23 @@
       }), "KI-Pläne dürfen bestehende manuelle Ausführung nicht entfernen oder automatisieren.");
       need(equal(plan.lockedPreferences, pipeline.plan.lockedPreferences), "KI-Pläne dürfen verbindliche Nutzervorgaben nicht ändern.");
       need(equal(plan.preferences.fallback, pipeline.plan.preferences.fallback), "KI-Pläne dürfen keinen neuen Modell-Fallback genehmigen.");
-      need(plan.concurrency <= pipeline.plan.concurrency && plan.agents.every(agent => {
+      need(limitWithin(plan.concurrency, pipeline.plan.concurrency) && plan.agents.every(agent => {
         const old = lookup(pipeline.plan.agents, agent.id);
-        return old && old.budget >= agent.budget && equal(old.preferences.fallback, agent.preferences.fallback) &&
+        return old && limitWithin(agent.budget, old.budget) && equal(old.preferences.fallback, agent.preferences.fallback) &&
           agent.permissions.every(permission => old.permissions.includes(permission));
       }), "KI-Pläne dürfen den genehmigten Ausführungsrahmen nicht erweitern.");
-      need(Object.entries(pipeline.plan.groupLimits).every(([group, limit]) => (value(plan.groupLimits, group) ?? Infinity) <= limit) &&
+      need(Object.entries(pipeline.plan.groupLimits).every(([group, limit]) => limitWithin(value(plan.groupLimits, group) ?? null, limit)) &&
         Object.entries(plan.groupPreferences).every(([group, preference]) =>
           equal(preference.fallback, value(pipeline.plan.groupPreferences ?? {}, group)?.fallback)) &&
         plan.steps.every(step => equal(step.preferences.fallback, lookup(pipeline.plan.steps, step.id)?.preferences.fallback)),
       "KI-Pläne dürfen Gruppenlimits und genehmigte Modell-Fallbacks nicht erweitern.");
+      need(limitWithin(stepRepeat(plan), stepRepeat(pipeline.plan)) &&
+        (!pipeline.plan.repeatWhile || equal(plan.repeatWhile, pipeline.plan.repeatWhile)) &&
+        plan.steps.every(step => limitWithin(stepRepeat(step), stepRepeat(lookup(pipeline.plan.steps, step.id) ?? {})) &&
+          (!lookup(pipeline.plan.steps, step.id)?.repeatWhile || step.repeatWhile === lookup(pipeline.plan.steps, step.id).repeatWhile)) &&
+        Object.entries(plan.groupRepeats).every(([group, limit]) => limitWithin(limit, repeatLimit(pipeline, group))) &&
+        Object.entries(pipeline.plan.groupRepeatWhile).every(([group, rule]) => equal(value(plan.groupRepeatWhile, group), rule)),
+      "KI-Pläne dürfen genehmigte Wiederholungsgrenzen und Bedingungen nicht erweitern.");
       const sendingAgents = new Set(pipeline.plan.steps.filter(step => step.action === "SEND").map(step => step.agent));
       need(plan.steps.every(step => step.action !== "SEND" || sendingAgents.has(step.agent)),
         "KI-Pläne dürfen einem Chat keine neue Berechtigung zum Senden erteilen.");
@@ -720,47 +950,54 @@
   function archiveRun(pipeline, step) {
     const run = current(pipeline, step.id);
     if (run !== empty) {
-      const { inputVersions, reservedAgent, ...receipt } = run;
-      (pipeline.archived ??= []).push({ ...receipt, step: step.id, agent: reservedAgent ?? step.agent, scope: run.scope ?? scope(pipeline, step).key });
+      (pipeline.archived ??= []).push(technicalReceipt({ ...run, step: step.id,
+        agent: run.reservedAgent ?? step.agent, scope: run.scope ?? scope(pipeline, step).key }));
       delete pipeline.runs[step.id];
+      compactHistory(pipeline);
     }
     if (pipeline.eventScopes) delete pipeline.eventScopes[step.id];
   }
 
   function advanceCycles(pipeline) {
-    const remaining = id => lookup(pipeline.plan.agents, id).budget - value(pipeline.agents, id).used;
+    const remaining = id => {
+      const limit = lookup(pipeline.plan.agents, id).budget;
+      return limit === null ? Infinity : limit - value(pipeline.agents, id).used;
+    };
     for (const step of pipeline.plan.steps) {
       const run = current(pipeline, step.id);
-      if (run.status !== "SUCCESS" || run.repeatStop || handoffPendingFor(pipeline, step) || iteration(pipeline, step) >= (step.repeat ?? 1)) continue;
+      if (run.status !== "SUCCESS" || run.repeatStop || handoffPendingFor(pipeline, step) || !belowLimit(iteration(pipeline, step), stepRepeat(step))) continue;
       if (step.repeatWhile && run.output?.route !== step.repeatWhile) run.repeatStop = repeatMessages.CONDITION;
-      else if (remaining(step.agent) < 1) run.repeatStop = repeatMessages.BUDGET;
+      else if (step.action === "SEND" && remaining(step.agent) < 1) run.repeatStop = repeatMessages.BUDGET;
       else {
         archiveRun(pipeline, step);
         put(pipeline.iterations ??= {}, step.id, iteration(pipeline, step) + 1);
       }
     }
-    const repeating = Object.entries(pipeline.plan.groupRepeats ?? {}).filter(([, limit]) => limit > 1)
-      .sort(([a], [b]) => ancestry(pipeline.plan, b).length - ancestry(pipeline.plan, a).length);
+    const repeating = [...Object.entries(pipeline.plan.groupRepeats ?? {}), [rootGroup, stepRepeat(pipeline.plan)]]
+      .filter(([, limit]) => repeats(limit))
+      .sort(([a], [b]) => (b === rootGroup ? 0 : ancestry(pipeline.plan, b).length) -
+        (a === rootGroup ? 0 : ancestry(pipeline.plan, a).length));
     let updated = true;
     while (updated) {
       updated = false;
       for (const [group, limit] of repeating) {
         if (value(pipeline.closedGroups ?? {}, group)) continue;
-        const members = pipeline.plan.steps.filter(step => ancestry(pipeline.plan, step.group).includes(group));
+        const members = pipeline.plan.steps.filter(step => group === rootGroup || ancestry(pipeline.plan, step.group).includes(group));
         if (members.some(step => handoffPendingFor(pipeline, step))) continue;
-        const children = repeating.filter(([child]) => child !== group && ancestry(pipeline.plan, child).includes(group));
+        const children = repeating.filter(([child]) => child !== group &&
+          (group === rootGroup || (child !== rootGroup && ancestry(pipeline.plan, child).includes(group))));
         if (children.some(([child]) => !value(pipeline.closedGroups ?? {}, child))) continue;
         const { dependencyStatus } = dependencyStates(pipeline);
         const statuses = members.map(dependencyStatus);
         if (statuses.some(status => !terminal.has(status) && status !== "SKIPPED")) continue;
         updated = true;
-        const rule = value(pipeline.plan.groupRepeatWhile ?? {}, group);
+        const rule = group === rootGroup ? pipeline.plan.repeatWhile : value(pipeline.plan.groupRepeatWhile ?? {}, group);
         const minimum = new Map();
         members.forEach((step, index) => {
-          if (statuses[index] === "SUCCESS") minimum.set(step.agent, (minimum.get(step.agent) ?? 0) + 1);
+          if (statuses[index] === "SUCCESS" && step.action === "SEND") minimum.set(step.agent, (minimum.get(step.agent) ?? 0) + 1);
         });
         const status = statuses.includes("FAILURE") || !statuses.includes("SUCCESS") ? "UNSUCCESSFUL" :
-          cycle(pipeline, group) >= limit ? "COMPLETE" :
+          !belowLimit(cycle(pipeline, group), limit) ? "COMPLETE" :
           rule && current(pipeline, rule.step).output?.route !== rule.equals ? "CONDITION" :
           [...minimum].some(([agent, used]) => remaining(agent) < used) ? "BUDGET" : null;
         if (status) {
@@ -783,7 +1020,7 @@
   function revise(pipeline, plan, changes, rollback) {
     for (const stepId of changes.invalidated) {
       const run = current(pipeline, stepId);
-      const { ticket, technical, observedAt, recovery, inputVersions, ...safe } = run;
+      const { ticket, technical, observedAt, recovery, inputVersions, suspended, ...safe } = run;
       if (run.attempts > 1 || run.checkpoint) pipeline.runs[stepId] = { ...safe, status: "WAITING", attempts: Math.max(1, run.attempts - 1) };
       else delete pipeline.runs[stepId];
     }
@@ -791,13 +1028,16 @@
     else pipeline.history = [...pipeline.history.slice(-7), pipeline.plan];
     for (const agent of plan.agents) {
       const old = lookup(pipeline.plan.agents, agent.id);
-      if (old && old.chatId !== agent.chatId) {
+      if (old && physicalKey(pipeline, old) !== physicalKey(pipeline, agent)) {
         if (old.chatId) pipeline.retired.push(old.chatId);
         value(pipeline.agents, agent.id).generation += 1;
       }
     }
     for (const [key, text] of Object.entries(plan.templates)) {
       if (value(pipeline.plan.templates ?? {}, key) !== text) put(pipeline.templateRevisions ??= {}, key, pipeline.revision + 1);
+    }
+    for (const step of pipeline.plan.steps) {
+      if (!lookup(plan.steps, step.id)) archiveRun(pipeline, step);
     }
     pipeline.plan = plan;
     pipeline.revision += 1;
@@ -809,7 +1049,7 @@
         run.adoptedScope = scope(pipeline, step).key;
       }
       if (run.status === "WAITING" && run.retryAt != null &&
-        (run.attempts >= step.maxAttempts || value(pipeline.agents, step.agent).used >= lookup(plan.agents, step.agent).budget)) {
+        (run.attempts >= step.maxAttempts || !hasBudget(pipeline, step.agent))) {
         run.status = "FAILURE";
         delete run.retryAt;
       }
@@ -852,7 +1092,8 @@
   }
 
   function canCopy(state, pipeline, step, run) {
-    return maySend(pipeline, step) && Boolean(reservationRevision(pipeline, step, run) && currentInputs(state, pipeline, step, run));
+    return maySend(pipeline, step) && ownsSend(state, pipeline, step, run) &&
+      Boolean(reservationRevision(pipeline, step, run) && currentInputs(state, pipeline, step, run));
   }
 
   function readTicket(restored, key, run, seenSequences) {
@@ -872,12 +1113,56 @@
     return tuple;
   }
 
+  function readObservation(restored, key, run, seen) {
+    let tuple;
+    try { tuple = JSON.parse(run.observationTicket); } catch { throw new Error("Ungültige Antwortbeobachtung in der Sicherung."); }
+    need(Array.isArray(tuple) && tuple.length === 7 && tuple[0] === restored.plan.id && positive(tuple[1]) &&
+      tuple[1] <= restored.revision && tuple[2] === key && tuple[3] === run.generation && info(tuple[4], 1024) &&
+      positive(tuple[5]) && tuple[5] <= restored.observationSequence && !seen.has(tuple[5]) && tuple[6] === "OBSERVE" &&
+      run.attempts === 0 && ["OBSERVING", "APPROVAL", "BLOCKED", "SUCCESS", "FAILURE", "WAITING"].includes(run.status) &&
+      run.ticket == null && run.delivery == null && run.sentAt == null &&
+      Number.isSafeInteger(run.baselineReplySequence) && run.baselineReplySequence >= 0,
+    "Ungültige Antwortbeobachtung in der Sicherung.");
+    const step = lookup(restored.plan.steps, key);
+    if (active.has(run.status)) need(step?.action === "OBSERVE" &&
+      (run.status === "OBSERVING" || step.completion === "APPROVAL") &&
+      tuple[4] === physicalKey(restored, lookup(restored.plan.agents, step.agent)) &&
+      run.generation === value(restored.agents, step.agent).generation, "Die gespeicherte Beobachtung gehört zu einer veralteten Chatbindung.");
+    const completed = ["APPROVAL", "BLOCKED", "SUCCESS", "FAILURE"].includes(run.status);
+    need(!completed || (positive(run.replySequence) && run.replySequence > run.baselineReplySequence &&
+      info(run.replyId, 256) && run.replyId !== run.baselineReplyId && run.proof), "Der Nachweis einer abgeschlossenen Antwort fehlt.");
+    const cursor = value(restored.observationCursors, key);
+    const matching = cursor?.binding === tuple[4] && cursor.generation === run.generation;
+    need(!completed || (cursor && cursor.epoch >= tuple[5] && (!matching || cursor.replySequence >= run.replySequence) &&
+      (cursor.epoch !== tuple[5] || cursor.replyId === run.replyId)), "Der Beobachtungscheckpoint widerspricht der gespeicherten Antwort.");
+    need(run.status !== "OBSERVING" || !matching || run.baselineReplySequence >= cursor.replySequence,
+      "Die Antwortbeobachtung unterschreitet ihren bestätigten Checkpoint.");
+    seen.add(tuple[5]);
+    return { observationTicket: run.observationTicket, baselineReplySequence: run.baselineReplySequence,
+      ...(run.baselineReplyId != null && { baselineReplyId: info(run.baselineReplyId, 256) }),
+      ...(run.replyId != null && { replyId: info(run.replyId, 256), replySequence: run.replySequence }) };
+  }
+
+  function restoreObservationState(saved, restored) {
+    restored.observationSequence = saved.observationSequence ?? 0;
+    restored.observedCount = saved.observedCount ?? 0;
+    need(Number.isSafeInteger(restored.observationSequence) && restored.observationSequence >= 0 &&
+      Number.isSafeInteger(restored.observedCount) && restored.observedCount >= 0 && restored.observedCount <= restored.observationSequence,
+    "Ungültiger Beobachtungscheckpoint in der Sicherung.");
+    restored.observationCursors = Object.fromEntries(Object.entries(saved.observationCursors ?? {}).map(([step, cursor]) => {
+      need(positive(cursor.generation) && positive(cursor.replySequence) && positive(cursor.epoch) && cursor.epoch <= restored.observationSequence,
+        "Ungültige Antwortsequenz in der Sicherung.");
+      return [id(step), { binding: info(cursor.binding, 1024), generation: cursor.generation,
+        replySequence: cursor.replySequence, replyId: info(cursor.replyId, 256), epoch: cursor.epoch }];
+    }));
+  }
+
   function savedScope(planId, key, raw) {
     let tuple;
     try { tuple = JSON.parse(raw); } catch { throw new Error("Ein gespeicherter Zyklus ist ungültig."); }
     need(Array.isArray(tuple) && tuple.length === 4 && tuple[0] === planId && tuple[1] === key && list(tuple[2]).length &&
-      tuple[2].every(group => Array.isArray(group) && group.length === 2 && id(group[0]) && repeatCount(group[1])) &&
-      repeatCount(tuple[3]), "Ein gespeicherter Zyklus ist ungültig.");
+      tuple[2].every(group => Array.isArray(group) && group.length === 2 && cycleKey(group[0]) && positive(group[1])) &&
+      positive(tuple[3]), "Ein gespeicherter Zyklus ist ungültig.");
     return raw;
   }
 
@@ -894,17 +1179,25 @@
       need(terminal.has(run.status), "Eine Ergebnisübernahme braucht einen abgeschlossenen Arbeitszyklus.");
       frozen.adoptedScope = savedScope(planId, key, run.adoptedScope);
     }
+    if (run.suspended != null) {
+      need(run.suspended === true && unsent(run), "Eine ausgesetzte Reservierung darf noch nicht begonnen haben.");
+      frozen.suspended = true;
+    }
     if (run.selected != null) frozen.selected = preferenceLayer({ model: run.selected.model, effort: run.selected.effort });
     if (run.output != null) {
-      need(run.status === "SUCCESS", "In der Sicherung fehlt der bestätigte Ergebnisstatus.");
+      need(run.status === "SUCCESS" || (run.observationTicket && ["APPROVAL", "BLOCKED"].includes(run.status)),
+        "In der Sicherung fehlt der bestätigte Ergebnisstatus.");
       frozen.output = outputData(run.output);
     }
     return frozen;
   }
 
-  function restoreCycles(saved, restored, seenSequences, reservedByAgent) {
+  function restoreCycles(saved, restored, seenSequences, reservedByAgent, seenObservations) {
     for (const field of ["cycles", "iterations"]) {
-      if (saved[field] != null) restored[field] = Object.fromEntries(Object.entries(saved[field]).map(([key, count]) => [id(key), repeatCount(count)]));
+      if (saved[field] != null) restored[field] = Object.fromEntries(Object.entries(saved[field]).map(([key, count]) => {
+        need(positive(count), "Ungültiger gespeicherter Zyklus.");
+        return [field === "cycles" ? cycleKey(key) : id(key), count];
+      }));
     }
     if (saved.templateRevisions != null) {
       restored.templateRevisions = Object.fromEntries(Object.entries(saved.templateRevisions).map(([key, revision]) => {
@@ -915,7 +1208,7 @@
     if (saved.closedGroups != null) {
       restored.closedGroups = Object.fromEntries(Object.entries(saved.closedGroups).map(([group, status]) => {
         need(["UNSUCCESSFUL", "COMPLETE", "CONDITION", "BUDGET"].includes(status), "Ungültiger Gruppenabschluss in der Sicherung.");
-        return [id(group), status];
+        return [cycleKey(group), status];
       }));
     }
     if (saved.eventScopes != null) {
@@ -926,17 +1219,18 @@
       restored.archived = list(saved.archived).map(run => {
         const key = id(run.step);
         const agent = id(run.agent);
-        need(value(restored.agents, agent) && positive(run.attempts) && positive(run.generation) &&
+        need(value(restored.agents, agent) && (run.observationTicket ? run.attempts === 0 : positive(run.attempts)) && positive(run.generation) &&
           ["SUCCESS", "FAILURE", "WAITING"].includes(run.status) && Number.isSafeInteger(run.reservedAt) && run.reservedAt >= 0,
         "Ungültiger archivierter Arbeitszyklus in der Sicherung.");
         const receipt = copyReceipt(run, restored.plan.id, key);
+        if (run.observationTicket) Object.assign(receipt, readObservation(restored, key, run, seenObservations));
         if (run.ticket) {
           readTicket(restored, key, run, seenSequences);
           receipt.ticket = run.ticket;
           const count = restored.consumption ? 1 : run.attempts;
           reservedByAgent.set(agent, (reservedByAgent.get(agent) ?? 0) + count);
         }
-        need(receipt.status !== "SUCCESS" || (receipt.ticket && receipt.delivery && receipt.proof &&
+        need(receipt.status !== "SUCCESS" || receipt.observationTicket || (receipt.ticket && receipt.delivery && receipt.proof &&
           receipt.sentAt >= receipt.reservedAt), "In der Sicherung fehlt der archivierte Zustellnachweis.");
         return { ...receipt, step: key, agent };
       });
@@ -959,10 +1253,15 @@
     need(Object.entries(restored.agents).every(([agent, run]) => run.used === (totals.get(agent) ?? 0)) &&
       Object.values(before).reduce((sum, used) => sum + used, 0) + reservations.length === restored.sequence,
     "Der Budgetverbrauch widerspricht dem Zustellprotokoll in der Sicherung.");
-    restored.consumption = { before, reservations };
+    const through = Object.values(before).reduce((sum, used) => sum + used, 0);
+    const confirmed = saved.consumption.confirmed ?? recordedRuns(saved).filter(run => Number.isSafeInteger(run.sentAt)).length;
+    need((saved.consumption.through == null || saved.consumption.through === through) &&
+      Number.isSafeInteger(confirmed) && confirmed >= 0 && confirmed <= restored.sequence,
+    "Ungültiger Budget- oder Zustellcheckpoint in der Sicherung.");
+    restored.consumption = { before, reservations, through, confirmed };
   }
 
-  function restoreBootstraps(saved, restored, seenSequences, reservedByAgent) {
+  function restoreBootstraps(saved, restored, seenSequences, reservedByAgent, chatId) {
     for (const [agentId, savedAgent] of Object.entries(saved.agents ?? {})) {
       const bootstrap = savedAgent.bootstrap;
       if (bootstrap == null) continue;
@@ -977,6 +1276,12 @@
         Number.isSafeInteger(bootstrap.reservedAt) && bootstrap.reservedAt >= 0,
       "Ungültige Chatwechsel-Reservierung in der Sicherung.");
       const frozen = copyReceipt(bootstrap, restored.plan.id, id(bootstrap.step));
+      if (bootstrap.destination) {
+        const raw = bootstrap.destination;
+        frozen.destination = destinationBinding(restored, agentId, { ...raw.binding,
+          conversationUrl: raw.binding?.url ?? raw.documentUrl }, chatId, bootstrap.status === "COMPLETE");
+        need(equal(frozen.destination, raw), "Ungültiges Chatwechsel-Ziel in der Sicherung.");
+      }
       const tuple = readTicket(restored, bootstrap.step, bootstrap, seenSequences);
       const binding = lookup(restored.plan.agents, agentId);
       need(tuple[4] === binding?.chatId || restored.retired.includes(tuple[4]),
@@ -1031,25 +1336,28 @@
       return [id(key), { generation: agent.generation, used: agent.used, status: agent.status === "STOPPED" ? "STOPPED" : "PAUSED",
         ...(agent.controlVersion != null && { controlVersion: agent.controlVersion }) }];
     }));
-    need(plan.agents.every(agent => Number.isSafeInteger(value(restored.agents, agent.id)?.used) && value(restored.agents, agent.id).used <= agent.budget),
+    need(plan.agents.every(agent => Number.isSafeInteger(value(restored.agents, agent.id)?.used) && withinLimit(value(restored.agents, agent.id).used, agent.budget)),
       "In der Sicherung fehlt ein gültiger Agentenstand.");
     const spent = Object.values(restored.agents).reduce((total, agent) => total + agent.used, 0);
     need(spent === restored.sequence, "Der Budgetverbrauch widerspricht der Zustellsequenz in der Sicherung.");
     restoreConsumption(saved, restored);
+    restoreObservationState(saved, restored);
+    const seenObservations = new Set();
     restored.groups = Object.fromEntries(Object.entries(saved.groups ?? {}).filter(([, status]) => ["PAUSED", "STOPPED"].includes(status)));
     const seenSequences = new Set();
     const reservedByAgent = new Map();
     restored.runs = Object.fromEntries(Object.entries(saved.runs ?? {}).map(([key, run]) => {
       const step = lookup(plan.steps, key);
-      need(run && positive(run.attempts) && positive(run.generation) &&
+      need(run && (run.observationTicket ? run.attempts === 0 : positive(run.attempts)) && positive(run.generation) &&
         (terminal.has(run.status) || run.status === "WAITING" || (step && active.has(run.status))), "Ungültiger Ausführungsstand in der Sicherung.");
       need(Number.isSafeInteger(run.reservedAt) && run.reservedAt >= 0, "Ungültiger Zeitstempel in der Sicherung.");
       const frozen = copyReceipt(run, plan.id, key);
+      if (run.observationTicket) Object.assign(frozen, readObservation(restored, key, run, seenObservations));
       if (run.inputVersions != null) {
         frozen.inputVersions = list(run.inputVersions).map(tuple => {
           need(Array.isArray(tuple) &&
             ((tuple[0] === "TEMPLATE" && tuple.length === 4 && id(tuple[1]) && positive(tuple[2]) && id(tuple[3])) ||
-              (tuple[0] === "RESULT" && tuple.length === 2 && info(tuple[1], 512))),
+              (tuple[0] === "RESULT" && tuple.length === 2 && info(tuple[1], 2048))),
             "Ungültige Vorlagenversion in der Sicherung.");
           return tuple;
         });
@@ -1075,16 +1383,16 @@
           reservedByAgent.set(step.agent, (reservedByAgent.get(step.agent) ?? 0) + count);
         }
         frozen.ticket = run.ticket;
-      } else need(!active.has(run.status), "Eine offene Zustellreservierung fehlt in der Sicherung.");
-      if (["WORKING", "APPROVAL", "BLOCKED", "SUCCESS"].includes(frozen.status)) {
+      } else need(run.observationTicket || !active.has(run.status), "Eine offene Zustellreservierung fehlt in der Sicherung.");
+      if (!frozen.observationTicket && ["WORKING", "APPROVAL", "BLOCKED", "SUCCESS"].includes(frozen.status)) {
         need(frozen.ticket && frozen.delivery && frozen.sentAt != null && frozen.sentAt >= frozen.reservedAt &&
           (frozen.status === "WORKING" || frozen.proof), "In der Sicherung fehlt der bestätigte Zustellnachweis.");
       }
-      if (["RESERVED", "SUBMITTING"].includes(frozen.status)) frozen.status = "UNKNOWN";
+      if (["RESERVED", "SUBMITTING"].includes(frozen.status) && !frozen.suspended) frozen.status = "UNKNOWN";
       return [id(key), frozen];
     }));
-    restoreCycles(saved, restored, seenSequences, reservedByAgent);
-    restoreBootstraps(saved, restored, seenSequences, reservedByAgent);
+    restoreCycles(saved, restored, seenSequences, reservedByAgent, seenObservations);
+    restoreBootstraps(saved, restored, seenSequences, reservedByAgent, chatId);
     for (const step of plan.steps) {
       const run = current(restored, step.id);
       if (run === empty) continue;
@@ -1093,10 +1401,10 @@
       const previousGroups = previous?.[2].map(([group]) => group);
       const relocated = terminal.has(run.status) && run.ticket && previous &&
         JSON.parse(run.ticket)[1] < restored.revision && previous[3] === iteration(restored, step) &&
-        !equal(previousGroups, ancestry(plan, step.group)) &&
+        !equal(previousGroups, scopeGroups(restored, step)) &&
         restored.history.some(plan => {
           const earlier = lookup(plan.steps, step.id);
-          return earlier && equal(previousGroups, ancestry(plan, earlier.group));
+          return earlier && equal(previousGroups, scopeGroups({ ...restored, plan }, earlier));
         });
       need((run.adoptedScope ?? run.scope) === expectedScope.key || (run.scope == null && !expectedScope.scoped) || relocated,
         "Der gespeicherte Ergebnis- oder Zustellnachweis gehört zu einem anderen Arbeitszyklus.");
@@ -1113,6 +1421,17 @@
         revise(restored, next, changes, false);
         transition(state, restored);
       }
+    }
+    need(consumption(restored).confirmed >= recordedRuns(restored).filter(run => Number.isSafeInteger(run.sentAt)).length,
+      "Der Zustellcheckpoint unterschreitet die gespeicherten Zustellnachweise.");
+    need(restored.observedCount >= recordedRuns(restored).filter(run => run.observationTicket && run.replyId != null).length,
+      "Der Beobachtungscheckpoint unterschreitet die gespeicherten Antworten.");
+    compactHistory(restored);
+    const occupied = [];
+    for (const claim of claims([...state.pipelines, restored])) {
+      need(claim.resources.every(key => !occupied.some(other => conflictingResource(key, other))),
+        "Die Sicherung kollidiert mit einer offenen Chat- oder Ressourcenreservierung.");
+      occupied.push(...claim.resources);
     }
     state.pipelines.push(restored);
     return { state };
@@ -1158,8 +1477,20 @@
     need(pipeline, "Unbekannter Ablauf.");
     if (type === "view") return { state, ...inspect(state, pipeline, now),
       ...(action.includeReservedDrafts === true && { reservedDrafts: reservedDrafts(state, pipeline) }) };
-    if (["reserve", "reserveBatch", "preview", "update", "rollback"].includes(type)) {
+    if (["reserve", "reserveBatch", "observe", "preview", "update", "rollback"].includes(type)) {
       need(action.revision === pipeline.revision, "Die Ablaufversion ist veraltet.");
+    }
+    if (type === "observe") {
+      const result = startObservation(state, pipeline, action, now);
+      transition(state, pipeline);
+      return { state, ...result };
+    }
+    if (type === "observed") {
+      const step = pipeline.plan.steps.find(entry => action.observationTicket && current(pipeline, entry.id).observationTicket === action.observationTicket);
+      need(step?.action === "OBSERVE", "Die Antwortbeobachtung ist veraltet.");
+      const accepted = observeReply(pipeline, step, current(pipeline, step.id), action.observation, action.output, now);
+      transition(state, pipeline);
+      return { state, accepted };
     }
     if (type === "reserve") return { state, ...reserve(state, pipeline, action.step, now, action.owner) };
     if (type === "reserveBatch") return { state, drafts: unique(list(action.steps)).map(step => reserve(state, pipeline, step, now)) };
@@ -1204,6 +1535,9 @@
         if (status === "READY") delete pipeline.groups[action.group];
         else put(pipeline.groups, action.group, status);
       } else pipeline.status = status;
+      refreshClaims(state, pipeline);
+      cancelObservations(pipeline, step => action.agent ? step.agent === action.agent :
+        action.group ? ancestry(pipeline.plan, step.group).includes(action.group) : true);
       return { state };
     }
     if (type === "event") {
@@ -1251,18 +1585,21 @@
     const bootstrapAgent = Object.keys(pipeline.agents).find(agent =>
       action.ticket && value(pipeline.agents, agent).bootstrap?.ticket === action.ticket);
     if (bootstrapAgent && ["begin", "delivery"].includes(type)) {
-      updateBootstrap(state, pipeline, bootstrapAgent, action, now);
+      updateBootstrap(state, pipeline, bootstrapAgent, action, now, chatId);
       transition(state, pipeline);
       return { state };
     }
 
-    const step = pipeline.plan.steps.find(entry => current(pipeline, entry.id).ticket === action.ticket && action.ticket);
-    need(step, "Die Zustellreservierung ist veraltet.");
+    const observationResult = type === "result" && action.observationTicket != null;
+    const step = pipeline.plan.steps.find(entry => observationResult ?
+      current(pipeline, entry.id).observationTicket === action.observationTicket :
+      current(pipeline, entry.id).ticket === action.ticket && action.ticket);
+    need(step, observationResult ? "Die Antwortfreigabe ist veraltet." : "Die Zustellreservierung ist veraltet.");
     const run = current(pipeline, step.id);
     const agent = value(pipeline.agents, step.agent);
     need(run.generation === agent.generation, "Die Chat-Generation ist veraltet.");
     if (type === "begin") {
-      need(run.status === "RESERVED" && run.startedAt == null && run.sentAt == null && reservationRevision(pipeline, step, run) && maySend(pipeline, step),
+      need(run.status === "RESERVED" && run.startedAt == null && run.sentAt == null && reservationRevision(pipeline, step, run) && maySend(pipeline, step) && ownsSend(state, pipeline, step, run),
         "Diese Reservierung ist nicht zur Zustellung freigegeben.");
       need(currentInputs(state, pipeline, step, run), "Die bestätigte Prompt-Quelle hat sich geändert. Kläre zuerst diesen Entwurf.");
       need(run.observedAt == null || action.observation?.observedAt > run.observedAt,
@@ -1290,15 +1627,20 @@
       else {
         run.delivery = info(action.proof, 512);
         if (outcome === "SENT") {
+          consumption(pipeline).confirmed += 1;
           run.status = "WORKING";
           run.sentAt = now;
-        } else settle(run, step, now, "FAILURE", run.delivery, agent.used < lookup(pipeline.plan.agents, step.agent).budget);
+        } else settle(run, step, now, "FAILURE", run.delivery, hasBudget(pipeline, step.agent));
       }
       transition(state, pipeline);
       return { state };
     }
     if (type === "result") {
       const outcome = action.outcome;
+      if (observationResult) need(action.ticket == null && step.action === "OBSERVE" && step.completion === "APPROVAL" &&
+        ["APPROVAL", "BLOCKED"].includes(run.status) && run.scope === scope(pipeline, step).key &&
+        JSON.parse(run.observationTicket)[4] === physicalKey(pipeline, lookup(pipeline.plan.agents, step.agent)),
+        "Die Antwortfreigabe braucht die passende abgeschlossene Beobachtung.");
       need(["WORKING", "BLOCKED", "APPROVAL"].includes(run.status), "Die fachliche Quittung braucht eine bestätigte Zustellung.");
       need(["SUCCESS", "FAILURE", "BLOCKED", "APPROVAL"].includes(outcome), "Ungültiger fachlicher Zustand.");
       need(outcome !== "SUCCESS" || step.completion !== "RESPONSE", "Der vollständig beobachtete Antwortabschluss steht aus.");
@@ -1306,8 +1648,9 @@
       need(action.output == null || outcome === "SUCCESS", "Ergebnisse brauchen einen bestätigten Erfolg.");
       need(action.failureKind == null || (outcome === "FAILURE" && ["TECHNICAL", "DOMAIN"].includes(action.failureKind)), "Ungültige Fehlerart.");
       if (action.output != null) run.output = outputFor(pipeline, step, action.output);
+      if (observationResult && outcome === "FAILURE") delete run.output;
       settle(run, step, now, outcome, info(action.proof, 512),
-        action.failureKind !== "DOMAIN" && agent.used < lookup(pipeline.plan.agents, step.agent).budget);
+        !observationResult && action.failureKind !== "DOMAIN" && hasBudget(pipeline, step.agent));
       transition(state, pipeline);
       return { state };
     }
@@ -1358,7 +1701,7 @@
         previous.step === step.id && previous.checkpoint === reference, "Ein anderer Chatwechsel ist noch ungeklärt.");
       return { ticket: previous.ticket, expected: expected(state, pipeline, step), status: previous.status, existing: true };
     }
-    need(agent.used < binding.budget, "Das Agentenbudget erlaubt keine weitere Chatwechsel-Zustellung.");
+    need(hasBudget(pipeline, binding.id), "Das Agentenbudget erlaubt keine weitere Chatwechsel-Zustellung.");
     consume(pipeline, binding.id);
     const ticket = JSON.stringify([pipeline.plan.id, pipeline.revision, step.id, agent.generation, binding.chatId, pipeline.sequence]);
     agent.bootstrap = {
@@ -1370,7 +1713,7 @@
     return { ticket, expected: expected(state, pipeline, step), status: "RESERVED", existing: false };
   }
 
-  function updateBootstrap(state, pipeline, agentId, action, now) {
+  function updateBootstrap(state, pipeline, agentId, action, now, chatId) {
     const agent = value(pipeline.agents, agentId);
     const bootstrap = agent.bootstrap;
     need(bootstrap.generation === agent.generation, "Die Chatwechsel-Generation ist veraltet.");
@@ -1384,6 +1727,8 @@
       const check = Preferences.checkDelivery({ expected: expected(state, pipeline, step), bindingKey: bootstrap.ticket,
         armedAt: bootstrap.reservedAt, observation: action.observation, now });
       need(check.ok, "Modell- und Thinking-Prüfung: " + check.reason);
+      const destination = claimDestination(state, pipeline, agentId, action.observation, chatId);
+      if (destination) bootstrap.destination = destination;
       bootstrap.status = "SUBMITTING";
       bootstrap.startedAt = now;
       bootstrap.selected = check.selected;
@@ -1394,11 +1739,16 @@
     need(["SENT", "NOT_SENT", "UNKNOWN"].includes(outcome) &&
       (["SUBMITTING", "UNKNOWN"].includes(bootstrap.status) || (bootstrap.status === "RESERVED" && outcome === "NOT_SENT")),
     "Diese Chatwechsel-Zustellung kann nicht erneut dokumentiert werden.");
+    const destination = claimDestination(state, pipeline, agentId, action, chatId);
+    if (destination) bootstrap.destination = destination;
     if (outcome === "UNKNOWN") bootstrap.status = "UNKNOWN";
     else {
       bootstrap.delivery = info(action.proof, 512);
       bootstrap.status = outcome === "SENT" ? "SENT" : "FAILURE";
-      if (outcome === "SENT") bootstrap.sentAt = now;
+      if (outcome === "SENT") {
+        consumption(pipeline).confirmed += 1;
+        bootstrap.sentAt = now;
+      }
       else bootstrap.finishedAt = now;
     }
   }
@@ -1420,8 +1770,12 @@
     }
     const next = chatId(action.url, binding.target.projectUrl ?? pipeline.plan.projectUrl);
     need(next !== binding.chatId, "Der Ersatzchat braucht eine neue stabile Adresse.");
+    const destination = action.bootstrapTicket ? claimDestination(state, pipeline, action.agent, { ...action, conversationUrl: action.url }, chatId) : undefined;
+    if (destination) bootstrap.destination = destination;
+    need(!destination?.chatId || destination.chatId === next, "Das bestätigte Chatwechsel-Ziel ist veraltet.");
+    need(resourcesAvailable(state, [JSON.stringify(["CHAT", next])], action.bootstrapTicket), "Der Ersatzchat ist bereits reserviert.");
     const replacement = { ...binding, target: binding.target.kind === "EXISTING" ? { kind: "EXISTING", url: action.url } : binding.target,
-      binding: { url: action.url }, url: action.url, chatId: next };
+      binding: { ...destination?.binding, url: action.url }, url: action.url, chatId: next };
     const updated = { ...pipeline.plan, agents: pipeline.plan.agents.map(entry => entry === binding ? replacement : entry) };
     routeAvailable(state, updated, pipeline);
     pipeline.retired.push(binding.chatId);
@@ -1439,6 +1793,7 @@
       bootstrap.finishedAt = now;
     }
     run.status = "WAITING";
+    delete run.suspended;
     delete run.ticket;
     if (action.resume === true) {
       agent.status = "READY";
@@ -1470,5 +1825,5 @@
     return { recovery };
   }
 
-  return Object.freeze({ apply, canCopy, migrate });
+  return Object.freeze({ apply, canCopy, canSendBootstrap, migrate, pauseAll });
 });

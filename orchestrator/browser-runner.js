@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 ((root, factory) => {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.YOLOStudioRunner = factory();
-})(globalThis, () => {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./pipeline.js"));
+  else root.YOLOStudioRunner = factory(root.YOLOPipeline);
+})(globalThis, (Pipeline) => {
   "use strict";
 
   function parseReply(text, ticket) {
@@ -124,7 +124,7 @@
         job.issue = "Dieser Schritt wartet auf manuelle Ausführung."; return;
       }
       const prepared = await driver.prepare({ ...job, expected: draft.expected });
-      Object.assign(job, ...["tabId", "documentId"].map(key => prepared[key] == null ? {} : { [key]: prepared[key] }));
+      Object.assign(job, ...["tabId", "documentId", "visitId"].map(key => prepared[key] == null ? {} : { [key]: prepared[key] }));
       if (prepared.status === "LOADING") { job.issue = "Chat wird geladen."; return save(runtime); }
       if (prepared.status !== "READY") {
         job.issue = prepared.status;
@@ -137,7 +137,8 @@
       }
       if (canceled.has(job.pipelineId)) return;
       job.expected = draft.expected;
-      const observation = { ...prepared, bindingKey: job.ticket, conversationUrl: job.url };
+      job.preparedUrl = prepared.conversationUrl ?? job.url;
+      const observation = { ...prepared, bindingKey: job.ticket, conversationUrl: job.preparedUrl };
       await action(job.pipelineId, "begin", { ticket: job.ticket, observation });
       // Persist the possible side effect before crossing the browser boundary.
       job.phase = "ARMED";
@@ -149,7 +150,9 @@
           text: managedPrompt(draft.text, job.ticket, job.completion, job.contract) });
       } catch (error) { receipt = { outcome: "UNKNOWN", proof: String(error.message).slice(0, 512) }; }
       const outcome = ["SENT", "NOT_SENT"].includes(receipt.outcome) ? receipt.outcome : "UNKNOWN";
-      await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome, proof: receipt.proof || "Zustellung nicht eindeutig beobachtet." });
+      await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome, proof: receipt.proof || "Zustellung nicht eindeutig beobachtet.",
+        ...(job.kind === "HANDOFF" && { conversationUrl: receipt.url, tabId: receipt.tabId ?? job.tabId,
+          documentId: receipt.documentId ?? job.documentId, visitId: receipt.visitId ?? job.visitId }) });
       job.phase = outcome === "NOT_SENT" ? "DONE" : "OBSERVING";
       if (receipt.url) job.observedUrl = receipt.url;
       await save(runtime);
@@ -255,7 +258,7 @@
       const reference = currentRun?.checkpoint || (matching && saved.reference) || step.reference || pipeline.plan.reference;
       if (!reference) { source.issue = "Chatwechsel wartet auf einen bestätigten Checkpoint; kein blinder Neustart."; return; }
       const binding = pipeline.plan.agents.find(entry => entry.id === source.agent);
-      if (binding.budget - agent.used < 2) { source.issue = "Chatwechsel braucht Budget für Bindung und Fortsetzung."; return; }
+      if (binding.budget !== null && binding.budget - agent.used < 2) { source.issue = "Chatwechsel braucht Budget für Bindung und Fortsetzung."; return; }
       const checkpoint = { step: source.step, generation: agent.generation, ticket: source.ticket, reference };
       const intent = { owner: owner(), pipelineId: source.pipelineId, sourceTicket: source.ticket };
       runtime.handoffs[source.ticket] = intent;
@@ -296,7 +299,9 @@
         return;
       }
       if (["SUBMITTING", "UNKNOWN"].includes(current.status)) {
-        await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome: "SENT", proof: observed.proof || observed.url });
+        await action(job.pipelineId, "delivery", { ticket: job.ticket, outcome: "SENT", proof: observed.proof || observed.url,
+          conversationUrl: observed.url, tabId: observed.tabId ?? job.tabId,
+          documentId: observed.documentId ?? job.documentId, visitId: observed.visitId ?? job.visitId });
       }
       if (observed.status !== "ANSWERED" || !/\bBINDUNG_BEREIT\b/.test(observed.text || "")) {
         job.issue = "Ersatzchat ist zugestellt; Bindungsbestätigung steht aus."; return;
@@ -304,6 +309,7 @@
       if (canceled.has(job.pipelineId)) return;
       await action(job.pipelineId, "handoff", { agent: job.agent, generation: job.sourceGeneration, step: job.step,
         checkpoint: job.checkpoint, bootstrapTicket: job.ticket, url: observed.url,
+        tabId: observed.tabId ?? job.tabId, documentId: observed.documentId ?? job.documentId, visitId: observed.visitId ?? job.visitId,
         resume: true, controlVersion: current.controlVersion ?? 0 });
       delete runtime.jobs[job.sourceTicket];
       delete runtime.jobs[job.ticket];
@@ -419,10 +425,12 @@
           return Boolean(pipeline?.status === "READY" && agent?.status === "PAUSED" &&
             (bootstrap.controlVersion ?? 0) === (agent.controlVersion ?? 0) &&
             bootstrap?.ticket === ticket && bootstrap.status === "SUBMITTING" && now() - bootstrap.selectedAt <= 15000 &&
-            bootstrap.sourceTicket === run?.ticket && bootstrap.generation === agent.generation);
+            bootstrap.sourceTicket === run?.ticket && bootstrap.generation === agent.generation &&
+            Pipeline.canSendBootstrap(state, pipeline, job.agent, { conversationUrl: job.preparedUrl,
+              tabId: job.tabId, documentId: job.documentId, visitId: job.visitId }));
         }
         return Boolean(step && run?.ticket === ticket && run.status === "SUBMITTING" &&
-          now() - run.selectedAt <= 15000 && globalThis.YOLOPipeline?.canCopy(state, pipeline, step, run));
+          now() - run.selectedAt <= 15000 && Pipeline.canCopy(state, pipeline, step, run));
       });
     }
 
