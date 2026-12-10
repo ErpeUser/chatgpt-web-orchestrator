@@ -331,6 +331,7 @@
   function apply(saved, action) {
     const state = saved == null ? { projects: [] } : structuredClone(saved);
     requireCondition(Array.isArray(state.projects), "Der lokale Arbeitsstand ist ungültig.");
+    if (action.type !== "pipeline/validate") Pipeline.migrate(state, chatIdentity);
     if (action.type === "read") return { state };
     if (action.type.startsWith("pipeline/")) return Pipeline.apply(state, action, chatIdentity);
     if (action.type === "addProject") {
@@ -339,9 +340,7 @@
     }
     if (action.type === "pauseAll") {
       for (const project of state.projects) project.roles.forEach(pause);
-      for (const pipeline of state.pipelines ?? []) {
-        if (pipeline.status !== "STOPPED") pipeline.status = "PAUSED";
-      }
+      Pipeline.pauseAll(state);
       return { state };
     }
     const { project, role } = targetRole(state, action);

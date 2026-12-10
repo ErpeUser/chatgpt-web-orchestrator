@@ -384,14 +384,17 @@
 
   submit("legacy-preflight", async (data) => {
     const entry = drafts.get(draftKey(projectUrl, roleId));
-    if (working || refreshes || !entry || entry.copied || !data.has("confirmed")) return;
+    if (working || refreshes || !entry || entry.copying || entry.copied || !data.has("confirmed")) return;
     const bindingKey = JSON.stringify([projectUrl, roleId, entry.generation, entry.reservation]);
     const observation = {
-      bindingKey, status: "READY", observedAt: Date.now(), model: data.get("model"), effort: data.get("effort"),
+      bindingKey, status: "READY", observedAt: Date.now(), model: data.get("model"), effort: data.get("effort"), chatType: data.get("chatType"),
+      ...(data.get("temporaryPersonalization") && { temporaryPersonalization: data.get("temporaryPersonalization") }),
       preferredUnavailable: data.has("fallback")
     };
     try {
-      await store.inspect(async (snapshot) => {
+      let writing;
+      entry.copying = true;
+      await store.inspect((snapshot) => {
         if (!canCopy(snapshot, entry)) throw new Error("Der Entwurf ist nicht mehr zur Zustellung freigegeben.");
         const check = preferences.checkDelivery({
           expected: preferences.resolve({ global: snapshot.preferences, locked: snapshot.lockedPreferences }),
@@ -399,13 +402,14 @@
         });
         if (!check.ok) throw new Error("Modell- und Thinking-Prüfung: " + check.reason);
         if (entry.copied) throw new Error("Der Entwurf wurde bereits kopiert.");
-        await navigator.clipboard.writeText(entry.text);
-        entry.copied = true;
+        writing = navigator.clipboard.writeText(entry.text);
       });
+      await writing;
+      entry.copied = true;
       announce("Entwurf kopiert. Prüfe Modell und Thinking unmittelbar vor dem Send und dokumentiere die Zustellung.");
     } catch (error) {
       announce(error.message);
-    }
+    } finally { entry.copying = false; }
     renderPending(selectedRole());
   });
 

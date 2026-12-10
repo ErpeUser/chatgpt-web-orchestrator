@@ -28,7 +28,7 @@ function fixture(override) {
   action("control", { status: "READY" });
   const hold = (step, options = {}) => action("reserve", { step, revision: 1, ...options });
   const begin = (ticket, now = 1000) => action("begin", { ticket, now, observation: {
-    bindingKey: ticket, model: "fixture-model", effort: "medium", status: "READY", observedAt: now
+    bindingKey: ticket, model: "fixture-model", effort: "medium", status: "READY", chatType: "REGULAR", observedAt: now
   } });
   const sent = (ticket, now = 1000) => action("delivery", { ticket, now, outcome: "SENT", proof: "confirmed turn" });
   const result = (ticket, outcome) => action("result", { ticket, outcome, proof: "confirmed outcome" });
@@ -83,8 +83,9 @@ test("T037 T063 T138 T139 a verified complete response differs from an independe
   assert.throws(() => watch(first.ticket, "ANSWERED", 1200), /Nachweis/);
   watch(first.ticket, "ANSWERED", 1200, 1200, "observed complete output");
   watch(second.ticket, "ANSWERED", 1200, 1200, "observed complete output");
-  assert.deepEqual(view().ready, ["decision"]);
-  assert.equal(view().steps.find(step => step.id === "peer").status, "WORKING");
+  assert.deepEqual(view({ now: 1199 }).ready, [], "a view before the confirmed answer cannot release its successor");
+  assert.deepEqual(view({ now: 1200 }).ready, ["decision"]);
+  assert.equal(view({ now: 1200 }).steps.find(step => step.id === "peer").status, "WORKING");
 });
 
 test("T134 a late watchdog event from before submission cannot change delivery state", () => {
@@ -140,7 +141,7 @@ test("T098 distinguishes reserved budget, confirmed outgoing turns, and unknown 
   const unclear = hold("peer");
   begin(unclear.ticket);
   action("delivery", { ticket: unclear.ticket, outcome: "UNKNOWN" });
-  assert.deepEqual(view().metrics, { reserved: 2, confirmed: 1, unknown: 1 });
+  assert.deepEqual(view().metrics, { reserved: 2, confirmed: 1, observed: 0, unknown: 1 });
 });
 
 test("T019–T023 T025 T026 T169 differing team sizes and project types load in the same engine", () => {

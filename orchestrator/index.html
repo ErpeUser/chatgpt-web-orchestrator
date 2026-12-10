@@ -10,6 +10,7 @@
   <script defer src="shared.js"></script>
   <script defer src="lifecycle.js"></script>
   <script defer src="preferences.js"></script>
+  <script defer src="browser-binding.js"></script>
   <script defer src="pipeline.js"></script>
   <script defer src="core.js"></script>
   <script defer src="store.js"></script>
@@ -21,6 +22,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <span class="product"><span class="product-mark" aria-hidden="true"></span> Universal Visual Workflow Studio</span>
+      <button id="pipeline-stop-all" class="button" type="button">Alles stoppen</button>
       <button id="studio-theme" class="button studio-icon" type="button" aria-label="Farbschema wechseln" title="Farbschema wechseln">◐</button>
     </div>
   </header>
@@ -82,8 +84,10 @@
             <label>Aktuell sichtbare Chatadresse<input type="url" name="url" autocomplete="off" required></label>
             <label>Tatsächlich sichtbares Modell<input name="model" autocomplete="off" required></label>
             <label>Tatsächlich sichtbare Thinking-Stufe<input name="effort" autocomplete="off" required></label>
+            <label>Tatsächlich sichtbarer Chattyp<select name="chatType" required><option value="">Bitte prüfen</option><option value="REGULAR">Normal</option><option value="TEMPORARY">Temporär</option></select></label>
+            <label>Sichtbare temporäre Personalisierung, falls angefordert<select name="temporaryPersonalization"><option value="">Nicht angegeben</option><option value="PERSONALIZED">Personalisiert</option><option value="UNPERSONALIZED">Nicht personalisiert</option></select></label>
             <label class="check"><input type="checkbox" name="preferredUnavailable"> Bevorzugte Option fehlt im sichtbaren Menü</label>
-            <label class="check"><input type="checkbox" name="confirmed" required> Der gebundene Chat ist verfügbar und sein Eingabefeld ist leer. Ich habe Modell und Thinking-Stufe jetzt am Chat geprüft.</label>
+            <label class="check"><input type="checkbox" name="confirmed" required> Der gebundene Chat ist verfügbar und sein Eingabefeld ist leer. Ich habe Modell, Thinking-Stufe und Chattyp jetzt am Chat geprüft.</label>
             <div><button type="submit" class="button primary">Geprüften Entwurf freigeben</button></div>
           </form>
           <section id="pipeline-copy-panel" class="panel" hidden>
@@ -323,6 +327,8 @@
                 <h4>Modell und Thinking-Stufe prüfen</h4>
                 <label>Tatsächlich sichtbares Modell<input name="model" autocomplete="off" required></label>
                 <label>Tatsächlich sichtbare Thinking-Stufe<input name="effort" autocomplete="off" required></label>
+                <label>Tatsächlich sichtbarer Chattyp<select name="chatType" required><option value="">Bitte prüfen</option><option value="REGULAR">Normal</option><option value="TEMPORARY">Temporär</option></select></label>
+                <label>Sichtbare temporäre Personalisierung, falls angefordert<select name="temporaryPersonalization"><option value="">Nicht angegeben</option><option value="PERSONALIZED">Personalisiert</option><option value="UNPERSONALIZED">Nicht personalisiert</option></select></label>
                 <label class="check"><input type="checkbox" name="fallback"> Die bevorzugte Einstellung fehlt und eine freigegebene Alternative ist ausgewählt.</label>
                 <label class="check"><input type="checkbox" name="confirmed" required> Ich habe die sichtbaren Einstellungen geprüft. Der Chat ist verfügbar und sein Eingabefeld ist leer.</label>
                 <div><button id="copy-draft" class="button primary" type="submit">Entwurf kopieren</button></div>

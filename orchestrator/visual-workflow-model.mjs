@@ -4,6 +4,7 @@ export const nodeSize = { width: 220, height: 104 };
 export const stepName = step => step?.title || step?.prompt?.split("\n")[0]?.slice(0, 100) || "Aufgabe offen";
 export const identifier = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 export const observationFreshness = 15000;
+export const nullableNumber = value => value == null || String(value).trim() === "" ? null : Number(value);
 
 const statusNames = {
   READY: "Bereit", WAITING: "Wartet", PAUSED: "Pausiert", STOPPED: "Gestoppt",
@@ -28,11 +29,13 @@ export function displayStatus(row, now) {
     reason: row.reason || (stale ? "Zugestellt · letzte Beobachtung veraltet" : "Zugestellt · aktueller Chatzustand unbekannt")
   };
   const observed = status === "WORKING" && observedCurrent ? observedNames[technical] : null;
+  const deadline = status === "WAITING" && Number.isSafeInteger(row.readyAt) && row.readyAt > now
+    ? new Date(row.readyAt).toLocaleString() : "";
   return {
     tone: status === "SUCCESS" ? "done" : ["UNKNOWN", "BLOCKED", "FAILURE"].includes(status) ? "blocked"
       : liveActive ? "active" : statusNames[status] ? status.toLowerCase() : "unknown",
     label: observed ?? statusNames[status] ?? "Unbekannt",
-    reason: row.reason || (status === "BLOCKED" && observedCurrent ? observedNames[technical] : "") || "", liveActive
+    reason: [row.reason || (status === "BLOCKED" && observedCurrent ? observedNames[technical] : "") || "", deadline].filter(Boolean).join(" · "), liveActive
   };
 }
 
@@ -62,6 +65,12 @@ export function groupAncestry(plan, group) {
   return names;
 }
 
+export function executionStepIds(plan, selected) {
+  const ids = new Set(selected);
+  return plan.steps.filter(step => ids.has(step.id) || groupAncestry(plan, step.group).some(group => ids.has(`group:${group}`)))
+    .map(step => step.id);
+}
+
 export function groupMembers(plan, group) {
   return plan.steps.filter(step => groupAncestry(plan, step.group).includes(group));
 }
@@ -74,10 +83,6 @@ export function copyGroup(plan, origin, group, { agentMap = {}, createId = () =>
   const ids = new Map(members.map(step => [step.id, createId()]));
   if (crossPlan && members.some(step => !plan.agents.some(agent => agent.id === agentMap[step.agent]))) {
     throw new Error("Ordne jede Rolle einem vorhandenen Chat dieses Ablaufs zu.");
-  }
-  if (crossPlan && members.some(step => (step.needs ?? []).some(link => !ids.has(link.step)) ||
-      (step.promptSources ?? []).some(link => link.type === "RESULT" && !ids.has(link.step)))) {
-    throw new Error("Die Gruppe verwendet Schritte außerhalb ihrer Gruppe. Übernimm die übergeordnete, vollständige Gruppe.");
   }
   const occupied = new Set(plan.steps.flatMap(step => groupAncestry(plan, step.group)));
   const groups = new Map();
@@ -96,22 +101,32 @@ export function copyGroup(plan, origin, group, { agentMap = {}, createId = () =>
       if (name === group) break;
     }
   }
+  const contained = edge => edge.group ? groups.has(edge.group) && (!edge.resultStep || ids.has(edge.resultStep)) : ids.has(edge.step);
+  if (crossPlan && (members.some(step => (step.needs ?? []).some(link => !contained(link)) ||
+      (step.promptSources ?? []).some(link => link.type === "RESULT" && !ids.has(link.step))) ||
+      [...groups.keys()].some(group => origin.groupTriggers?.[group]?.needs?.some(link => !contained(link))))) {
+    throw new Error("Die Gruppe verwendet Schritte außerhalb ihrer Gruppe. Übernimm die übergeordnete, vollständige Gruppe.");
+  }
+  const remapEdge = edge => edge.group ? { ...edge, group: groups.get(edge.group) ?? edge.group,
+    ...(edge.resultStep && { resultStep: ids.get(edge.resultStep) ?? edge.resultStep }) } :
+    { ...edge, step: ids.get(edge.step) ?? edge.step };
   const steps = members.map(step => ({
     ...step, id: ids.get(step.id), group: groups.get(step.group), agent: crossPlan ? agentMap[step.agent] : step.agent,
     ...(crossPlan && { variables: { ...origin.variables, ...step.variables } }),
-    needs: step.needs?.map(link => ({ ...link, step: ids.get(link.step) ?? link.step })),
+    needs: step.needs?.map(remapEdge),
     promptSources: step.promptSources?.map(link => link.type === "RESULT" ? { ...link, step: ids.get(link.step) ?? link.step }
       : crossPlan && link.type === "TEMPLATE" && (!link.pipeline || link.pipeline === origin.id) ? { ...link, pipeline: origin.id } : { ...link })
   }));
   const updated = { ...plan, steps: [...plan.steps, ...steps] };
-  for (const key of ["groupParents", "groupLimits", "groupRepeats", "groupPreferences", "groupRepeatWhile", "groupExecution"]) {
+  for (const key of ["groupParents", "groupLimits", "groupRepeats", "groupPreferences", "groupRepeatWhile", "groupExecution", "groupTriggers"]) {
     const values = { ...plan[key] };
     for (const [source, target] of groups) {
       const value = origin[key]?.[source];
-      if (value == null) continue;
+      if (value === undefined) continue;
       if (key === "groupParents") { if (groups.has(value)) values[target] = groups.get(value); }
       else if (key === "groupRepeatWhile") values[target] = { ...value, step: ids.get(value.step) };
-      else values[target] = typeof value === "object" ? { ...value } : value;
+      else if (key === "groupTriggers") values[target] = { ...value, needs: value.needs.map(remapEdge) };
+      else values[target] = value && typeof value === "object" ? { ...value } : value;
     }
     if (Object.keys(values).length) updated[key] = values;
   }
@@ -175,7 +190,10 @@ function retainGroups(plan, steps) {
     return [step.id, groups];
   }));
   const groups = new Set([...memberships.values()].flatMap(parentGroups => [...parentGroups]));
-  const updated = { ...plan, steps };
+  const validEdge = edge => edge.group ? groups.has(edge.group) && (!edge.resultStep || memberships.get(edge.resultStep)?.has(edge.group)) : memberships.has(edge.step);
+  const updated = { ...plan, steps: steps.map(step => ({ ...step, needs: step.needs?.filter(validEdge) })) };
+  if (plan.groupTriggers) updated.groupTriggers = Object.fromEntries(Object.entries(plan.groupTriggers)
+    .filter(([group]) => groups.has(group)).map(([group, trigger]) => [group, { ...trigger, needs: trigger.needs.filter(validEdge) }]));
   for (const key of ["groupLimits", "groupRepeats", "groupPreferences", "groupParents", "groupExecution"]) {
     if (plan[key]) updated[key] = Object.fromEntries(Object.entries(plan[key]).filter(([group]) => groups.has(group)));
   }

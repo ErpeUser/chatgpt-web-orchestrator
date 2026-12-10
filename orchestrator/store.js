@@ -2,6 +2,7 @@
   "use strict";
 
   const key = "orchestrator.v1";
+  const readOnly = new Set(["read", "pipeline/validate", "pipeline/preview", "pipeline/view", "pipeline/export", "pipeline/pickerTarget"]);
   const { storageGet, storageSet } = globalThis.YOLOShared;
   const { apply } = globalThis.YOLOOrchestratorCore;
 
@@ -17,7 +18,7 @@
     run(action) {
       return locked(async saved => {
         const result = apply(saved, action);
-        if (action.type !== "read" && JSON.stringify(result.state) !== JSON.stringify(saved)) {
+        if (!readOnly.has(action.type) && JSON.stringify(result.state) !== JSON.stringify(saved)) {
           await storageSet({ [key]: result.state });
         }
         return result;

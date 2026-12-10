@@ -29,27 +29,28 @@ function runnerFixture(prepare) {
   const storage = { get: async () => structuredClone(saved), set: async value => { saved = structuredClone(value); } };
   const driver = {
     prepare: async job => {
-      await prepare(job);
-      return { status: "READY", model: "fixture-model", effort: "high", observedAt: now(), conversationUrl: job.url };
+      const observed = await prepare(job);
+      return observed ?? { status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", observedAt: now(), conversationUrl: job.url };
     },
     send: async job => { sent.push(job); return { outcome: "SENT", proof: "Matching user turn" }; },
     observe: async () => ({ status: "THINKING", delivered: true, observedAt: now() })
   };
-  return { runner: Runner.create({ store, storage, driver, now }), sent, state: () => structuredClone(state) };
+  const create = () => Runner.create({ store, storage, driver, now });
+  return { runner: create(), create, store, sent, now, state: () => structuredClone(state) };
 }
 
 // A deterministic DOM boundary for timing races, not a selector-compatibility fixture.
 function pageFixture({ headingRole = false, overlappingUser = false } = {}) {
   let clock = 100000, nextTimer = 0, authorizations = 0, userText = "", answerText = "";
-  const timers = new Map(), intervals = new Map(), observers = [], clicks = [], hooks = {};
-  const node = fields => ({ isConnected: true, closest: () => null, ...fields });
+  const timers = new Map(), intervals = new Map(), observers = [], clicks = [], reloads = [], hooks = {};
+  const node = fields => ({ isConnected: true, closest: () => null, getAttribute: () => null, querySelectorAll: () => [], contains(other) { return this === other; }, ...fields });
   const job = { ticket: "race-ticket", url: "https://chatgpt.com/c/author", text: "Complete the task [STUDIO_TICKET:race-ticket]",
     selected: { model: "fixture-model", effort: "high" } };
   let field = node({ value: "" });
   const turn = node({ getAttribute: () => null, querySelectorAll: () => [] });
   const answer = node({ closest: selector => selector.includes("article") ? turn : null });
   Object.defineProperty(answer, "innerText", { get: () => answerText });
-  const user = node({ contains: other => other === heading || other === body,
+  let user = node({ contains: other => other === heading || other === body,
     compareDocumentPosition: other => [answer, heading, body].includes(other) ? 4 : 0,
     getAttribute: () => null, querySelectorAll: () => [] });
   const heading = node({ innerText: "You said:", matches: selector => selector === 'h4[data-conversation-role="user"]',
@@ -66,8 +67,8 @@ function pageFixture({ headingRole = false, overlappingUser = false } = {}) {
       selector.includes(".fixture-assistant") ? [...(headingRole && userText ? [body] : []), ...(answerText ? [answer] : [])] : []
   });
   let root = makeRoot();
-  const location = { origin: "https://chatgpt.com", href: job.url };
-  const picker = { status: "READY", model: "fixture-model", effort: "high" };
+  const location = { origin: "https://chatgpt.com", href: job.url, reload: () => reloads.push(location.href) };
+  const picker = { status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high" };
   const button = node({ click: () => {
     clicks.push({ text: field.value, url: location.href });
     userText = field.value;
@@ -99,8 +100,9 @@ function pageFixture({ headingRole = false, overlappingUser = false } = {}) {
     },
     chrome: { runtime: { sendMessage: async message => {
       if (message.type === "studio/authorize") {
-        await hooks.authorize?.(++authorizations);
-        return { allowed: true };
+        if ((message.operation ?? "SEND") === "SEND") await hooks.authorize?.(++authorizations);
+        else await hooks.prepareAuthorize?.(message);
+        return { allowed: hooks.allowed !== false };
       }
       return { stop: hooks.retired === true };
     } } },
@@ -122,8 +124,9 @@ function pageFixture({ headingRole = false, overlappingUser = false } = {}) {
     }
   };
   vm.runInNewContext(readFileSync(join(__dirname, "../orchestrator/browser-page.js"), "utf8"), context);
-  return { page: context.YOLOStudioPage, job, hooks, clicks, observers, intervals, location,
-    field: () => field, root: () => root, advance: amount => { clock += amount; },
+  return { page: context.YOLOStudioPage, job, hooks, clicks, reloads, observers, intervals, location,
+    field: () => field, root: () => root, now: () => clock, advance: amount => { clock += amount; },
+    replaceUser: () => { const before = user; user = Object.defineProperties({}, Object.getOwnPropertyDescriptors(user)); before.isConnected = false; },
     seedConversation: value => { userText = value; },
     replaceComposer: () => { field.isConnected = false; field = node({ value: job.text }); },
     detachRoot: () => { if (root) root.isConnected = false; root = null; },
@@ -230,7 +233,7 @@ test("handoff sender requires a picker-verified preparation for this ticket", as
 test("handoff preparation rejects a route that changes while the picker is being verified", async () => {
   const h = handoffPageFixture();
   h.hooks.configure = async ({ guard }) => {
-    assert.equal(guard(), true);
+    assert.equal(await guard(), true);
     h.location.href = h.job.projectUrl.replace(/\/project$/, "/c/another-chat");
   };
   assert.equal((await h.page.prepare(h.job)).status, "UI_CHANGED");
@@ -331,4 +334,119 @@ test("the same ticket attaches after hydration, follows a replacement page root 
   await h.flush();
   assert.equal(h.observers[1].disconnected, true);
   assert.equal(h.intervals.size, 0);
+});
+
+
+test("global stop commits while a native preparation is still pending", { timeout: 3000 }, async () => {
+  const entered = deferred(), release = deferred();
+  const h = runnerFixture(async () => { entered.resolve(); await release.promise; });
+  await h.runner.start("race");
+  const pending = h.runner.tick(); await entered.promise;
+  try {
+    await h.runner.stopAll();
+    const view = await h.store.run({ type: "pipeline/view", pipelineId: "race" });
+    assert.equal(view.globalStopped, true);
+    assert.equal(view.state.pipelines[0].status, "STOPPED");
+    await h.create().tick();
+    assert.equal(h.sent.length, 0);
+  } finally { release.resolve(); await pending; }
+  assert.equal(h.sent.length, 0, "the late native continuation must stay revoked");
+});
+
+
+test("a pause and resume during preparation cannot authorize the old continuation", async () => {
+  const entered = deferred(), release = deferred();
+  const h = runnerFixture(async () => { entered.resolve(); await release.promise; });
+  await h.runner.start("race");
+  const pending = h.runner.tick(); await entered.promise;
+  for (const status of ["PAUSED", "READY"]) await h.store.run({ type: "pipeline/control", pipelineId: "race", status, confirmed: true });
+  release.resolve(); await pending;
+  assert.equal(h.sent.length, 0, "READY does not revive a preparation from before the pause");
+  await h.create().tick();
+  assert.equal(h.sent.length, 1, "a new preparation may reuse the unsent reservation");
+  assert.equal(h.state().pipelines[0].agents.author.used, 1);
+});
+
+
+test("page reload rechecks authorization, route and manual draft after the message round trip", async () => {
+  for (const change of ["none", "stop", "draft", "route"]) {
+    const h = pageFixture(); h.job.controlKey = "captured-control";
+    h.hooks.prepareAuthorize = async request => {
+      assert.equal(request.operation, "RELOAD");
+      assert.equal(request.controlKey, "captured-control");
+      if (change === "stop") h.hooks.allowed = false;
+      if (change === "draft") h.field().value = "Manual input";
+      if (change === "route") h.location.href = "https://chatgpt.com/c/other";
+    };
+    assert.equal(await h.page.reload(h.job), change === "none");
+    assert.equal(h.reloads.length, change === "none" ? 1 : 0);
+    if (change === "draft") assert.equal(h.field().value, "Manual input");
+  }
+});
+
+
+test("a manual turn during native preparation remains explicit through verification and picker errors", async () => {
+  for (const path of ["verified", "primary-error", "fallback-error"]) {
+    const h = pageFixture(); h.seedConversation("Existing decision");
+    Object.assign(h.job, { expected: { ...h.job.selected, fallback: { model: "fallback-model", effort: "high" } }, deadline: 200000 });
+    let calls = 0;
+    h.hooks.configure = async ({ guard }) => {
+      if (++calls === 1 && path === "fallback-error") throw new Error("PREFERRED_UNAVAILABLE");
+      assert.equal(await guard(), true);
+      h.seedConversation("User's newer decision");
+      if (path !== "verified") {
+        assert.equal(await guard(), false);
+        throw new Error("CHECK_REQUIRED");
+      }
+    };
+    assert.equal((await h.page.prepare(h.job)).status, "MANUAL_INPUT", path);
+    assert.equal(h.field().value, "");
+  }
+});
+
+test("a manual turn during Page preparation pauses later Runner ticks until explicit continuation", async () => {
+  const native = pageFixture();
+  let inject = true, preparations = 0;
+  const h = runnerFixture(job => {
+    native.advance(h.now() - native.now());
+    return native.page.prepare({ ...job, deadline: 200000 });
+  });
+  native.hooks.configure = async ({ guard }) => {
+    preparations++;
+    if (!await guard()) throw new Error("CHECK_REQUIRED");
+  };
+  native.hooks.prepareAuthorize = async message => {
+    if (inject) { native.seedConversation("User's newer decision"); inject = false; }
+    native.hooks.allowed = await h.runner.authorize(message.ticket, message.url, message.operation, message.controlKey);
+  };
+  await h.runner.start("race"); await h.runner.tick();
+  const before = h.state().pipelines[0], ticket = before.runs.task.ticket;
+  assert.equal(before.runs.task.status, "RESERVED");
+  assert.equal(before.agents.author.used, 1);
+  assert.equal(native.field().value, "", "the manual turn is already submitted and the native composer is idle");
+  const resumed = h.create();
+  await resumed.tick(); await resumed.tick();
+  assert.equal(h.sent.length, 0, "an idle chat must not implicitly resume after the detected user turn");
+  assert.equal(h.state().pipelines[0].agents.author.status, "PAUSED");
+  assert.equal(preparations, 1, "later ticks cannot replace the interrupted preparation's user-turn baseline");
+  await h.store.run({ type: "pipeline/control", pipelineId: "race", agent: "author", status: "READY", confirmed: true });
+  await resumed.tick(); await resumed.tick();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].ticket, ticket);
+  assert.equal(h.state().pipelines[0].agents.author.used, 1, "explicit continuation reuses the unsent reservation's single charge");
+});
+
+
+test("preparation distinguishes manual content from route, control and same-content DOM changes", async () => {
+  for (const change of ["route", "control", "same-content DOM"]) {
+    const h = pageFixture(); h.seedConversation("Existing decision");
+    Object.assign(h.job, { expected: h.job.selected, deadline: 200000 });
+    h.hooks.configure = async ({ guard }) => {
+      assert.equal(await guard(), true);
+      if (change === "route") { h.location.href = "https://chatgpt.com/c/other"; h.seedConversation("Another chat's message"); }
+      if (change === "same-content DOM") h.replaceUser();
+      if (change === "control") { h.hooks.allowed = false; assert.equal(await guard(), false); throw new Error("CHECK_REQUIRED"); }
+    };
+    assert.equal((await h.page.prepare(h.job)).status, change === "control" ? "CHECK_REQUIRED" : "UI_CHANGED", change);
+  }
 });

@@ -52,6 +52,8 @@
   let pickerExpiry;
   let browserRuntime = { pipelines: {}, jobs: {} };
   let automationIdentity = "";
+  let executionSelection = [];
+  let selectionDirty = false;
   const drafts = new Map();
 
   const latest = () => pipelines.find(({ plan }) => plan.id === pipelineId);
@@ -91,8 +93,15 @@
     },
     pause: agent => agent && run("control", { status: "PAUSED", agent, confirmed: true }, "Agent pausiert."),
     control: (status, scope = {}) => run("control", { status, ...scope, confirmed: true }, "Ausführung aktualisiert."),
-    async runStep(id) {
-      try { await browser("start", { options: { ...automationOptions(), onlyStep: id } }); await refresh(); }
+    selection(ids, dirty) {
+      executionSelection = [...ids];
+      selectionDirty = dirty === true;
+      renderExecutionControl();
+    },
+    runStep: id => visualActions.runSteps([id]),
+    async runSteps(stepIds, options = {}) {
+      if (selectionDirty || !stepIds.length) return;
+      try { await browser("start", { options: { ...automationOptions(), stepIds: [...stepIds], test: options.test === true } }); await refresh(); }
       catch (error) { tell(error.message); }
     },
     result(id) {
@@ -126,6 +135,7 @@
     const choices = [option("pipeline", "Gesamter Ablauf")];
     choices.push(...groups.map(group => option(`group:${group}`, `Gruppe ${group}`)));
     choices.push(...config.agents.map(agent => option(`agent:${agent.id}`, agent.name)));
+    choices.push(...config.steps.map(step => option(`step:${step.id}`, step.title || step.id)));
     field.replaceChildren(...choices);
     if (choices.some(node => node.value === current)) field.value = current;
   }
@@ -251,9 +261,9 @@
     if (stepId && !selected()) stepId = null;
     byId("status").textContent = `${label(latest().status)} · Planrevision ${view.revision}`;
     const automation = browserRuntime.pipelines?.[pipelineId] ?? {};
-    byId("auto").textContent = automation.enabled ? "Automatik pausieren" : "Automatik starten";
+    renderExecutionControl();
     const issues = Object.values(browserRuntime.jobs ?? {}).filter(job => job.pipelineId === pipelineId && job.issue);
-    byId("runtime-status").textContent = issues[0]?.issue || automation.issue || (automation.enabled ? "Browser-Ausführung aktiv" : "Manuell oder bereit zum Start");
+    byId("runtime-status").textContent = issues[0]?.issue || automation.issue || (automationActive() ? "Browser-Ausführung aktiv" : "Manuell oder bereit zum Start");
     const supervisor = byId("supervisor");
     const identity = JSON.stringify([pipelineId, automation.supervisors ?? [], automation.autoHandoff]);
     const hydrate = identity !== automationIdentity;
@@ -288,6 +298,13 @@
     ["model", "effort", "fallbackModel", "fallbackEffort", "lockedModel", "lockedEffort"].forEach((name, index) => {
       form.elements[name].value = values[index] ?? "";
     });
+  }
+
+  const automationActive = () => browserRuntime.pipelines?.[pipelineId]?.enabled === true && !view?.globalStopped && latest()?.status !== "STOPPED";
+  function renderExecutionControl() {
+    const active = automationActive();
+    byId("auto").textContent = active ? "Automatik pausieren" : executionSelection.length ? "Auswahl starten" : "Workflow starten";
+    byId("auto").disabled = !active && selectionDirty;
   }
 
   async function refresh() {
@@ -380,6 +397,7 @@
       return;
     }
     pipelineId = event.target.value;
+    executionSelection = []; selectionDirty = false;
     stepId = null;
     view = null;
     render();
@@ -389,11 +407,18 @@
     if (busy || !pipelineId) return;
     busy = true;
     try {
-      const active = browserRuntime.pipelines?.[pipelineId]?.enabled;
-      await browser(active ? "pause" : "start", active ? {} : { options: automationOptions() });
+      const active = automationActive();
+      if (!active && selectionDirty) return;
+      await browser(active ? "pause" : "start", active ? {} : { options: {
+        ...automationOptions(), ...(executionSelection.length && { stepIds: executionSelection })
+      } });
       await refresh();
     } catch (error) { tell(error.message); }
     finally { busy = false; }
+  });
+  byId("stop-all").addEventListener("click", async () => {
+    try { await browser("stopAll"); await refresh(); tell("Alle neuen Browseraktionen gestoppt. Ausdrücklich neu starten, um fortzusetzen."); }
+    catch (error) { tell(error.message); }
   });
   byId("step-list").addEventListener("click", event => {
     const button = event.target.closest("button[data-step]");
@@ -489,12 +514,14 @@
     elements.url.value = candidate.conversationUrl;
     elements.model.value = candidate.model;
     elements.effort.value = candidate.effort;
+    elements.chatType.value = candidate.chatType ?? "";
+    elements.temporaryPersonalization.value = candidate.temporaryPersonalization ?? "";
     elements.preferredUnavailable.checked = candidate.preferredUnavailable;
     elements.confirmed.checked = false;
     renderPicker();
   });
   byId("begin").addEventListener("input", event => {
-    if (["url", "model", "effort", "preferredUnavailable"].includes(event.target.name)) {
+    if (["url", "model", "effort", "chatType", "temporaryPersonalization", "preferredUnavailable"].includes(event.target.name)) {
       importedCheck = null;
       renderPicker();
     }
@@ -507,7 +534,9 @@
     }
     const observation = importedCheck ?? {
       bindingKey: ticket, conversationUrl, observedAt: Date.now(), status: "READY",
-      model: data.get("model").trim(), effort: data.get("effort").trim(), preferredUnavailable: data.has("preferredUnavailable")
+      model: data.get("model").trim(), effort: data.get("effort").trim(), chatType: data.get("chatType"),
+      ...(data.get("temporaryPersonalization") && { temporaryPersonalization: data.get("temporaryPersonalization") }),
+      preferredUnavailable: data.has("preferredUnavailable")
     };
     if (importedCheck && (pickerChecks[ticket]?.observedAt !== importedCheck.observedAt || Date.now() - importedCheck.observedAt > 15000)) {
       return tell("Die im Chat erfasste Prüfung ist abgelaufen oder wurde ersetzt.");
@@ -523,6 +552,7 @@
     if (busy || !draft?.beganHere || draft.copied || draft.expired) return;
     busy = true;
     try {
+      let writing;
       await store.inspect((state) => {
         const pipeline = state.pipelines.find(({ plan }) => plan.id === draft.pipelineId);
         const active = pipeline?.runs[draft.step];
@@ -537,8 +567,9 @@
           draft.expired = true;
           throw new Error("Die Einstellungsprüfung ist abgelaufen. Kläre zuerst die Zustellung dieses Entwurfs.");
         }
-        return navigator.clipboard.writeText(draft.text);
+        writing = navigator.clipboard.writeText(draft.text);
       });
+      await writing;
       draft.copied = true;
       tell("Entwurf kopiert. Prüfe die Einstellungen vor dem Senden und dokumentiere die Zustellung danach.");
     } catch (error) {

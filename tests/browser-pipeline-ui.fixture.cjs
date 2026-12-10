@@ -57,7 +57,7 @@
   check(reserved.runs.first.status === "RESERVED" && reserved.runs.independent.status === "RESERVED", "batch button reserves distinct ready chats");
 
   const begin = get("begin");
-  const verify = { url: secondUrl, model: "fixture-model", effort: "high", confirmed: true };
+  const verify = { url: secondUrl, model: "fixture-model", effort: "high", chatType: "REGULAR", confirmed: true };
   submit(begin, verify);
   check(get("feedback").textContent.includes("Chatadresse"), "wrong chat address blocks pre-send validation");
   submit(begin, { ...verify, url: firstUrl, model: "wrong-model" });
@@ -66,7 +66,7 @@
 
   const observation = {
     bindingKey: reserved.runs.first.ticket, conversationUrl: firstUrl, observedAt: Date.now(),
-    status: "READY", model: "fixture-model", effort: "high", preferredUnavailable: false
+    status: "READY", chatType: "REGULAR", model: "fixture-model", effort: "high", preferredUnavailable: false
   };
   await chrome.storage.session.set({ "orchestrator.pickerChecks": { [observation.bindingKey]: observation } });
   await waitFor(() => !get("picker-use").hidden);
@@ -164,7 +164,7 @@
   const pending = await YOLOOrchestratorStore.run({ type: "pipeline/reserve", pipelineId: id,
     step: "response-consumer", revision: 2, confirmed: true });
   await YOLOOrchestratorStore.run({ type: "pipeline/begin", pipelineId: id, ticket: pending.ticket, confirmed: true,
-    observation: { status: "READY", bindingKey: pending.ticket, observedAt: Date.now(), model: "fixture-model", effort: "high" } });
+    observation: { status: "READY", chatType: "REGULAR", bindingKey: pending.ticket, observedAt: Date.now(), model: "fixture-model", effort: "high" } });
 
   const secondId = `${id}-alt`;
   await YOLOOrchestratorStore.run({ type: "pipeline/add", confirmed: true, plan: {
